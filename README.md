@@ -6,7 +6,7 @@
 
 <p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
-Salt Player Windows/Linux mod. Put square_animated_artwork.mp4 beside the song and import plugin-com.spw.animated.album.art-0.4.5.1.spmod.
+Salt Player Windows/Linux mod. Put square_animated_artwork.mp4 beside the song and import plugin-com.spw.animated.album.art-0.4.5.2.spmod.
 
 Video replaces the cover pixels in the native cover canvas. The brightness filter and its preference have been removed; decoded source colors are rendered directly. Existing dim_video settings are ignored.
 
@@ -14,18 +14,12 @@ Includes live cover-coordinate resolution for cover/lyrics switches. Video loops
 
 Bundled FFmpeg licensing is in licenses/. Build with build.ps1 and JDK 25; requires the host archive and cached Kotlin 2.4.20 compiler.
 
-## Version 0.4.5.1: Build, Download, and Playback Fixes
+## Version 0.4.5.2: Salt Player 1.20.0 Compatibility Fix
 
-- Fixed Compose API build errors by adding the official Compose Runtime as a compile-only dependency.
-- Direct MP4 downloads now use Java HTTPS, avoiding differences in bundled FFmpeg TLS support.
-- Full-video validation explicitly uses rawvideo; libx264 is not required for online downloads.
-- Added a persistent user log alongside the existing plugin-directory log.
-- Downloaded Apple MP4s are remuxed without re-encoding to normalize their start timestamp to zero and correct the reported duration.
-- Held the opening video frame until it is drawn by the native cover, preventing playback from advancing unseen.
-- New cache filenames use the `seek-v1-` prefix so older files with offset timestamps are downloaded again.
-- Fixed Linux startup when the host class loader does not provide `CodeSource.location`; host discovery now falls back to class resources and the JVM classpath.
-- Allowed recoverable timestamp warnings during MP4 remuxing on older Linux FFmpeg builds; full-video validation remains strict.
-- Verified remuxed packet timing and retained the original MP4 if FFmpeg changes it; playback rebases the original timeline before frame-rate conversion.
+- Added compatibility with Salt Player 1.20.0.
+- Fixed crashes caused by changes to the Compose UI internal API.
+- Improved compatibility with different Compose UI versions.
+- Fixed Java compilation errors related to layout node access.
 
 ## Third-party attribution and licensing
 
