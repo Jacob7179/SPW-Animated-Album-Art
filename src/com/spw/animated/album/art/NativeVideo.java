@@ -42,6 +42,8 @@ public final class NativeVideo implements AutoCloseable {
     private volatile boolean running;
     private boolean awaitingPresentation;
     private volatile boolean loopPause=true;
+    private volatile double playbackSpeed=1.0;
+    public void setPlaybackSpeed(double speed){playbackSpeed=VideoSpeed.normalize(speed);}
     public void setLoopPause(boolean enabled){loopPause=enabled;}
     private volatile Process process;
     public NativeVideo(Path ffmpeg,Path video,Consumer<Frame> output,Consumer<String> log){
@@ -61,8 +63,8 @@ public final class NativeVideo implements AutoCloseable {
     }
     private void decode(){
         Process decoder=null;
-        long nextFrame=0;
-        final long interval=1_000_000_000L/FPS;
+        long lastFrame=0;
+        boolean hasPresentedFrame=false;
         boolean first=true;
         boolean completedLoop=false;
         try {
@@ -87,13 +89,14 @@ public final class NativeVideo implements AutoCloseable {
                         decoded=true;
                         Frame frame=new Frame(pixels);
                         long remaining;
-                        while(running && (remaining=nextFrame+(firstInLoop && completedLoop && loopPause?1_000_000_000L:0L)-System.nanoTime())>0)
+                        while(running && hasPresentedFrame && (remaining=VideoSpeed.intervalNanos(FPS,playbackSpeed)+(firstInLoop && completedLoop && loopPause?1_000_000_000L:0L)-(System.nanoTime()-lastFrame))>0)
                             java.util.concurrent.locks.LockSupport.parkNanos(Math.min(remaining,50_000_000L));
                         synchronized(this){
                             if(!running){frame.close();return;}
                             retired.addLast(frame);
                             output.accept(frame);
-                            nextFrame=System.nanoTime()+interval;
+                            lastFrame=System.nanoTime();
+                            hasPresentedFrame=true;
                             firstInLoop=false;
                             while(retired.size()>FPS*2)retired.removeFirst().close();
                         }
@@ -101,7 +104,7 @@ public final class NativeVideo implements AutoCloseable {
                             first=false;log.accept("First native video frame ready: "+video);
                             synchronized(this){
                                 while(running&&awaitingPresentation)wait();
-                                nextFrame=System.nanoTime()+interval;
+                                lastFrame=System.nanoTime();
                             }
                         }
                     }

@@ -26,6 +26,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
     @Volatile private var enabled=false
     private var settings:com.xuncorp.spw.workshop.api.config.ConfigHelper?=null
     @Volatile private var pauseLoops=true
+    @Volatile private var playbackSpeed=1.0
     private lateinit var ffmpeg:Path
     private var online:OnlineArtwork?=null
     private var onlineMonitor:CoroutineScope?=null
@@ -68,6 +69,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         val state=mutableStateOf<NativeVideo.Frame?>(null)
         val decoder=NativeVideo(ffmpeg,path,{state.value=it},::diagnostic)
         decoder.setLoopPause(pauseLoops)
+        decoder.setPlaybackSpeed(playbackSpeed)
         val stream=Stream(decoder,state,1);streams[path]=stream;decoder.prepare();return stream
     }
     @Synchronized private fun release(path:Path,stream:Stream){
@@ -78,6 +80,11 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         if(pauseLoops==value)return
         pauseLoops=value
         streams.values.forEach{it.decoder.setLoopPause(value)}
+    }
+    @Synchronized private fun updatePlaybackSpeed(value:Double){
+        if(playbackSpeed==value)return
+        playbackSpeed=value
+        streams.values.forEach{it.decoder.setPlaybackSpeed(value)}
     }
     private fun diagnostic(message:String){
         PluginLog.write(pluginContext.pluginPath,message)
@@ -93,6 +100,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         diagnostic("Resolved native methods: $nativeMethods")
         diagnostic("Native cover target: ${coverTarget.owner()}.${coverTarget.method()} in ${coverTarget.caller()}; decoder=$ffmpeg")
         settings=WorkshopApi.manager.createConfigManager().getConfig()
+        updatePlaybackSpeed(VideoSpeed.parse(settings?.get("video_speed","1.0")?:"1.0"))
         online=OnlineArtwork(OnlineArtwork.cacheDirectory(settings,root),ffmpeg,java.util.function.Consumer<String>{diagnostic(it)})
         bootstrap=NativeCoverBootstrap(origins,java.util.function.Supplier<String?>{WorkshopApi.playback.getCurrentMediaItem()?.path},java.util.function.Consumer<String>{diagnostic(it)})
         enabled=true;diagnostic("Starting native image-painter renderer: host owns small/large cover transitions")
@@ -183,6 +191,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                     val song=media?.path
                     val config=settings;config?.reload()
                     updateLoopPause(config?.get("loop_pause",true)?:true)
+                    updatePlaybackSpeed(VideoSpeed.parse(config?.get("video_speed","1.0")?:"1.0"))
                     val names=(1..5).map{index->config?.get("video_filename_$index",if(index==1)"square_animated_artwork.mp4" else "") ?: if(index==1)"square_animated_artwork.mp4" else ""}
                     val allowOnline=config?.get("online_artwork",true)?:true
                     online?.setEnabled(allowOnline)

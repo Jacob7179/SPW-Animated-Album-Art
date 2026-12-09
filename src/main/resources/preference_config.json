@@ -19,6 +19,13 @@
           "default_value": true
         },
         {
+          "key": "video_speed",
+          "type": "edittext",
+          "title": "视频播放速度",
+          "summary": "输入 0.5、0.75、1.0、1.25、1.5 或 2.0（支持 0.5 至 2.0 之间的数值）。1.0 为正常速度。仅影响动态封面，立即生效；无效数值使用 1.0。",
+          "default_value": "1.0"
+        },
+        {
           "key": "loop_pause",
           "type": "switch",
           "title": "每次循环间暂停 1 秒",

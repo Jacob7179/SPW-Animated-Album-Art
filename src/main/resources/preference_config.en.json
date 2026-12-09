@@ -19,6 +19,13 @@
           "default_value": true
         },
         {
+          "key": "video_speed",
+          "type": "edittext",
+          "title": "Video playback speed",
+          "summary": "Enter 0.5, 0.75, 1.0, 1.25, 1.5 or 2.0 (or any value from 0.5 to 2.0). 1.0 is normal speed. Applies immediately to artwork only; invalid values use 1.0.",
+          "default_value": "1.0"
+        },
+        {
           "key": "loop_pause",
           "type": "switch",
           "title": "Pause 1 second between loops",
