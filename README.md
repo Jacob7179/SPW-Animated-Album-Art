@@ -41,7 +41,7 @@ Native cover methods are located dynamically using source traces, JVM signatures
 
 ## Online downloads and logs
 
-Local video files take priority. When online fetching is enabled, the plugin searches using album artist and album name, downloads matching artwork into its data cache, and validates the complete video before publishing it. A failed lookup or download leaves the native static cover available. Direct MP4 downloads use Java HTTPS; HLS-only sources still require FFmpeg HTTPS support.
+Local video files take priority, followed by existing cached videos. Turning off online fetching stops new searches and downloads without disabling cached playback. When online fetching is enabled, the plugin searches using album artist and album name, downloads matching artwork into its data cache, and validates the complete video before publishing it. A failed lookup or download leaves the native static cover available. Direct MP4 downloads use Java HTTPS; HLS-only sources still require FFmpeg HTTPS support.
 
 The persistent log is saved at:
 

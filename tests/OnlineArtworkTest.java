@@ -31,10 +31,17 @@ public class OnlineArtworkTest {
             Path second=await(source,"Artist","Different Album");
             check(!first.equals(second),"late result crossed album boundary");
             check(!first.equals(await(source,"Different Artist","Album")),"artist missing from album key");
-            source.setEnabled(false);check(source.lookup("Artist","Album")==null,"off must ignore online cache");
+            source.setEnabled(false);
+            int beforeSearches=searches.get(),beforeDownloads=downloads.get();
+            check(first.equals(source.lookup("Artist","Album")),"off must reuse online cache");
+            check(second.equals(source.lookup("Artist","Different Album")),"off must reuse other cached albums");
+            check(source.lookup("Artist","Uncached Album")==null,"off must not fetch a cache miss");
+            Thread.sleep(100);
+            check(searches.get()==beforeSearches&&downloads.get()==beforeDownloads,"off started network work");
         }
         try(OnlineArtwork reopened=new OnlineArtwork(root,album->{throw new AssertionError("cache hit searched");},(u,p)->{throw new AssertionError("cache hit downloaded");})){
-            reopened.setEnabled(true);check(reopened.lookup("Artist","Album")!=null,"cache not reused across restart");
+            check(reopened.lookup("Artist","Album")!=null,"cache not reused across restart while off");
+            reopened.setEnabled(true);check(reopened.lookup("Artist","Album")!=null,"cache not reused after enabling");
         }
         AtomicInteger missed=new AtomicInteger();
         try(OnlineArtwork source=new OnlineArtwork(root.resolve("miss"),a->{missed.incrementAndGet();return null;},(u,p)->{throw new AssertionError();})){

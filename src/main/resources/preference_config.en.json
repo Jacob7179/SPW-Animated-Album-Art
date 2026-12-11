@@ -8,7 +8,7 @@
           "key": "online_artwork",
           "type": "switch",
           "title": "Fetch online animated album art",
-          "summary": "If no local video exists, search artwork.m8tec.top using album artist and album, then cache the square video in plugin data. Off cancels pending downloads and uses local files only.",
+          "summary": "If no local video exists, search artwork.m8tec.top using album artist and album, then cache the square video in plugin data. Off stops online searches and cancels pending downloads; local files and existing cached videos remain playable.",
           "default_value": true
         },
         {

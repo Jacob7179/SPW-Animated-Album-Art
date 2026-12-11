@@ -8,7 +8,7 @@
           "key": "online_artwork",
           "type": "switch",
           "title": "在线获取动态专辑封面",
-          "summary": "本地没有视频时，使用专辑艺术家和专辑名称搜索 artwork.m8tec.top，并将方形视频缓存到插件数据目录。关闭后取消待处理的下载，仅使用本地文件。",
+          "summary": "本地没有视频时，使用专辑艺术家和专辑名称搜索 artwork.m8tec.top，并将方形视频缓存到插件数据目录。关闭后停止在线搜索及下载，仍可播放本地文件和已有缓存。",
           "default_value": true
         },
         {

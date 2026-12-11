@@ -57,7 +57,7 @@ public final class OnlineArtwork implements AutoCloseable {
     }
     /** Returns only this album's completed cache entry. Starts at most one job per album. */
     public synchronized Path lookup(String artist,String album){
-        if(!enabled||closed)return null;
+        if(closed)return null;
         if(artist==null||album==null||artist.isBlank()||album.isBlank()){
             String warning="Online artwork skipped: missing artist/album; artist="+artist+"; album="+album;
             if(!warning.equals(metadataWarning)){metadataWarning=warning;log.accept(warning);}return null;
@@ -67,8 +67,9 @@ public final class OnlineArtwork implements AutoCloseable {
         Path file=cache.resolve("seek-v1-"+hash(key)+".mp4");
         try{
             if(Files.isRegularFile(file)&&Files.size(file)>32)return file;
-            if(Files.isRegularFile(file))Files.delete(file);
+            if(enabled&&Files.isRegularFile(file))Files.delete(file);
         }catch(IOException ignored){}
+        if(!enabled)return null;
         if(pending.containsKey(key)||retries.getOrDefault(key,0L)>System.currentTimeMillis())return null;
         long token=generation;
         // FutureTask is registered before execution, avoiding completion/registration races.

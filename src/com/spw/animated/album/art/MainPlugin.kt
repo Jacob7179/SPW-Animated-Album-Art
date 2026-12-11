@@ -197,7 +197,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                     online?.setEnabled(allowOnline)
                     val local=song?.let{SongVideoPath.find(it,names)}
                     val artist=if(media?.albumArtist.isNullOrBlank())media?.artist else media?.albumArtist
-                    val path=local ?: if(allowOnline)online?.lookup(artist,media?.album) else null
+                    val path=local ?: online?.lookup(artist,media?.album)
                     val status="song=$song; video=$path"
                     if(last!=status){last=status;diagnostic(status)}
                     Source(song,path,names,config?.get("video_reflection",true)?:true)
