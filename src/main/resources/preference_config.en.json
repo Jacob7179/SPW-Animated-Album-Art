@@ -1,7 +1,7 @@
 {
   "configs": [
     {
-      "title": "Animated album art",
+      "title": "Online artwork",
       "config": "config.json",
       "preferences": [
         {
@@ -10,7 +10,13 @@
           "title": "Fetch online animated album art",
           "summary": "If no local video exists, search artwork.m8tec.top using album artist and album, then cache the square video in plugin data. Off stops online searches and cancels pending downloads; local files and existing cached videos remain playable.",
           "default_value": true
-        },
+        }
+      ]
+    },
+    {
+      "title": "Playback settings",
+      "config": "config.json",
+      "preferences": [
         {
           "key": "video_reflection",
           "type": "switch",
@@ -19,19 +25,25 @@
           "default_value": true
         },
         {
-          "key": "video_speed",
-          "type": "edittext",
-          "title": "Video playback speed",
-          "summary": "Enter 0.5, 0.75, 1.0, 1.25, 1.5 or 2.0 (or any value from 0.5 to 2.0). 1.0 is normal speed. Applies immediately to artwork only; invalid values use 1.0.",
-          "default_value": "1.0"
-        },
-        {
           "key": "loop_pause",
           "type": "switch",
           "title": "Pause 1 second between loops",
           "summary": "Hold the final video frame for one second before replaying. Turn off for no added pause. Applies immediately.",
           "default_value": true
         },
+        {
+          "key": "video_speed",
+          "type": "edittext",
+          "title": "Video playback speed",
+          "summary": "Enter 0.5, 0.75, 1.0, 1.25, 1.5 or 2.0 (or any value from 0.5 to 2.0). 1.0 is normal speed. Applies immediately to artwork only; invalid values use 1.0.",
+          "default_value": "1.0"
+        }
+      ]
+    },
+    {
+      "title": "Local video files",
+      "config": "config.json",
+      "preferences": [
         {
           "key": "video_filename_1",
           "type": "edittext",
@@ -66,6 +78,26 @@
           "title": "Video filename 5",
           "summary": "Checked in order beside the song. First existing file wins. Leave blank to skip. Include the extension.",
           "default_value": ""
+        }
+      ]
+    },
+    {
+      "title": "Project links",
+      "config": "config.json",
+      "preferences": [
+        {
+          "type": "button",
+          "title": "Author (Jacob7179)",
+          "arrow_type": "link",
+          "summary": "https://github.com/Jacob7179",
+          "on_click": "com.spw.animated.album.art.ProjectLinks.openAuthor"
+        },
+        {
+          "type": "button",
+          "title": "GitHub repository",
+          "arrow_type": "link",
+          "summary": "https://github.com/Jacob7179/SPW-Animated-Album-Art",
+          "on_click": "com.spw.animated.album.art.ProjectLinks.openGithub"
         }
       ]
     }

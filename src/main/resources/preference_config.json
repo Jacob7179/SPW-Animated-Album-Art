@@ -1,7 +1,7 @@
 {
   "configs": [
     {
-      "title": "动态专辑封面",
+      "title": "在线封面",
       "config": "config.json",
       "preferences": [
         {
@@ -10,7 +10,13 @@
           "title": "在线获取动态专辑封面",
           "summary": "本地没有视频时，使用专辑艺术家和专辑名称搜索 artwork.m8tec.top，并将方形视频缓存到插件数据目录。关闭后停止在线搜索及下载，仍可播放本地文件和已有缓存。",
           "default_value": true
-        },
+        }
+      ]
+    },
+    {
+      "title": "播放设置",
+      "config": "config.json",
+      "preferences": [
         {
           "key": "video_reflection",
           "type": "switch",
@@ -19,19 +25,25 @@
           "default_value": true
         },
         {
-          "key": "video_speed",
-          "type": "edittext",
-          "title": "视频播放速度",
-          "summary": "输入 0.5、0.75、1.0、1.25、1.5 或 2.0（支持 0.5 至 2.0 之间的数值）。1.0 为正常速度。仅影响动态封面，立即生效；无效数值使用 1.0。",
-          "default_value": "1.0"
-        },
-        {
           "key": "loop_pause",
           "type": "switch",
           "title": "每次循环间暂停 1 秒",
           "summary": "重播前将视频最后一帧保持 1 秒。关闭后不额外暂停。立即生效。",
           "default_value": true
         },
+        {
+          "key": "video_speed",
+          "type": "edittext",
+          "title": "视频播放速度",
+          "summary": "输入 0.5、0.75、1.0、1.25、1.5 或 2.0（支持 0.5 至 2.0 之间的数值）。1.0 为正常速度。仅影响动态封面，立即生效；无效数值使用 1.0。",
+          "default_value": "1.0"
+        }
+      ]
+    },
+    {
+      "title": "本地视频文件",
+      "config": "config.json",
+      "preferences": [
         {
           "key": "video_filename_1",
           "type": "edittext",
@@ -66,6 +78,26 @@
           "title": "视频文件名 5",
           "summary": "按顺序在歌曲所在目录中查找，使用第一个存在的文件。留空则跳过，请包含扩展名。",
           "default_value": ""
+        }
+      ]
+    },
+    {
+      "title": "项目链接",
+      "config": "config.json",
+      "preferences": [
+        {
+          "type": "button",
+          "title": "作者（Jacob7179）",
+          "arrow_type": "link",
+          "summary": "https://github.com/Jacob7179",
+          "on_click": "com.spw.animated.album.art.ProjectLinks.openAuthor"
+        },
+        {
+          "type": "button",
+          "title": "GitHub 开源仓库",
+          "arrow_type": "link",
+          "summary": "https://github.com/Jacob7179/SPW-Animated-Album-Art",
+          "on_click": "com.spw.animated.album.art.ProjectLinks.openGithub"
         }
       ]
     }
