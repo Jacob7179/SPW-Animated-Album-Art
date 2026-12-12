@@ -14,7 +14,7 @@ Includes live cover-coordinate resolution for cover/lyrics switches. Video loops
 
 Bundled FFmpeg licensing is in licenses/. Build with build.ps1 and JDK 25; requires the host archive and cached Kotlin 2.4.20 compiler.
 
-## Version 0.4.7: “AMLL into SPW” Plugin Integration & Offline Cache Improvements
+## Version 0.4.7: “AMLL into SPW” Plugin Integration, Offline Cache & Video Playback Improvements
 
 - Improved online artwork fetching logic, allowing cached videos to play even when online fetching is disabled.
 - Reorganized plugin settings into dedicated sections for easier navigation.
