@@ -45,7 +45,6 @@ if exist "build" for /r "build" %%F in (*.spmod) do call :collect "%%~fF"
 if "%FOUND%"=="0" goto missingoutput
 echo.
 echo [SUCCESS] .spmod copied into "%CD%\dist"
-pause
 exit /b 0
 
 :collect

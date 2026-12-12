@@ -6,7 +6,7 @@
 
 <p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
-Salt Player Windows/Linux mod. Put square_animated_artwork.mp4 beside the song and import plugin-com.spw.animated.album.art-0.4.6.spmod.
+Salt Player Windows/Linux mod. Put square_animated_artwork.mp4 beside the song and import plugin-com.spw.animated.album.art-0.4.7.spmod.
 
 Video replaces the cover pixels in the native cover canvas. The brightness filter and its preference have been removed; decoded source colors are rendered directly. Existing dim_video settings are ignored.
 
@@ -14,10 +14,9 @@ Includes live cover-coordinate resolution for cover/lyrics switches. Video loops
 
 Bundled FFmpeg licensing is in licenses/. Build with build.ps1 and JDK 25; requires the host archive and cached Kotlin 2.4.20 compiler.
 
-## Version 0.4.6: Video Playback Speed Control
+## Version 0.4.7: 
 
-- Added customizable video playback speed from 0.5× to 2.0×.
-- Playback speed changes take effect without restarting the plugin.
+- 
 
 ## Third-party attribution and licensing
 

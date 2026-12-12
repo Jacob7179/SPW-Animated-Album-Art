@@ -14,7 +14,9 @@ import java.util.zip.*;
 public final class HostCoverTarget {
     static final String DESCRIPTOR="(Lkotlin/jvm/functions/Function0;ZZZLandroidx/compose/ui/Modifier;Landroidx/compose/runtime/Composer;II)V";
     static final String COVER="com.xuncorp.voxzen.ui.player.FullScreenCover (FullScreenCover.kt:";
-    static final String CALLER="com.xuncorp.voxzen.ui.player.FloatPlaybackCover (FloatPlaybackCover.kt:";
+    static final String LAYOUT_OWNER="androidx/compose/animation/SharedTransitionScopeKt";
+    static final String LAYOUT_METHOD="SharedTransitionLayout";
+    static final String LAYOUT_DESCRIPTOR="(Landroidx/compose/ui/Modifier;Lkotlin/jvm/functions/Function3;Landroidx/compose/runtime/Composer;II)V";
     public record Target(String owner,String method,String caller) {}
     private static volatile Method original;
     public static Target resolve(ClassLoader loader)throws Exception{
@@ -22,8 +24,8 @@ public final class HostCoverTarget {
         Target target=inspect(hostArchive(anchor));
         Class<?> owner=Class.forName(target.owner(),false,anchor.getClassLoader());
         original=owner.getDeclaredMethod(target.method(),
-            Class.forName("kotlin.jvm.functions.Function0",false,loader),boolean.class,boolean.class,boolean.class,
-            Class.forName("androidx.compose.ui.Modifier",false,loader),Class.forName("androidx.compose.runtime.Composer",false,loader),int.class,int.class);
+            Class.forName("androidx.compose.ui.Modifier",false,loader),
+            Class.forName("kotlin.jvm.functions.Function3",false,loader),Class.forName("androidx.compose.runtime.Composer",false,loader),int.class,int.class);
         original.setAccessible(true);return target;
     }
     static Path hostArchive(Class<?> anchor)throws IOException{
@@ -89,7 +91,7 @@ public final class HostCoverTarget {
     }
     private static void addCandidate(List<byte[]> result,byte[] bytes){
         String ascii=new String(bytes,StandardCharsets.ISO_8859_1);
-        if(ascii.contains(COVER)||ascii.contains(CALLER))result.add(bytes);
+        if(ascii.contains(COVER))result.add(bytes);
     }
     static Target inspectClasses(List<byte[]> bytes)throws IOException{
         List<ClassModel> models=bytes.stream().map(b->ClassFile.of().parse(b)).toList();
@@ -99,19 +101,19 @@ public final class HostCoverTarget {
             if(method.methodType().stringValue().equals(DESCRIPTOR)&&hasTrace(method,COVER))targets.add(new Found(model,method));
         }
         if(targets.size()!=1)throw new IOException("Unsupported Salt Player cover ABI: expected one FullScreenCover, found "+targets.size());
-        Found found=targets.getFirst();String owner=found.owner().thisClass().asInternalName();String name=found.method().methodName().stringValue();
-        List<String> callers=new ArrayList<>();
-        for(ClassModel model:models){
-            if(model.methods().stream().noneMatch(m->hasTrace(m,CALLER)))continue;
-            int calls=0;
-            for(MethodModel method:model.methods())if(method.code().isPresent())for(CodeElement element:method.code().get()){
-                if(element instanceof InvokeInstruction invoke&&invoke.owner().asInternalName().equals(owner)
-                    &&invoke.name().stringValue().equals(name)&&invoke.type().stringValue().equals(DESCRIPTOR))calls++;
-            }
-            if(calls==1)callers.add(model.thisClass().asInternalName().replace('/','.'));
-        }
-        if(callers.size()!=1)throw new IOException("Unsupported Salt Player cover ABI: expected one FloatPlaybackCover call site, found "+callers.size());
-        return new Target(owner.replace('/','.'),name,callers.getFirst());
+        // AMLL owns the outer FloatPlaybackCover call when its rebuilt page is active.
+        // Hook only the layout inside FullScreenCover, after that visibility decision.
+        Found found=targets.getFirst();
+        long coverCalls=found.method().code().orElseThrow().elementStream().filter(HostCoverTarget::callsLayout).count();
+        long ownerCalls=found.owner().methods().stream().flatMap(method->method.code().stream())
+            .flatMap(CodeModel::elementStream).filter(HostCoverTarget::callsLayout).count();
+        if(coverCalls!=1||ownerCalls!=1)throw new IOException("Unsupported Salt Player cover ABI: expected one SharedTransitionLayout call in FullScreenCover");
+        return new Target(LAYOUT_OWNER.replace('/','.'),LAYOUT_METHOD,found.owner().thisClass().asInternalName().replace('/','.'));
+    }
+    private static boolean callsLayout(CodeElement element){
+        return element instanceof InvokeInstruction invoke && invoke.opcode()==Opcode.INVOKESTATIC
+            && invoke.owner().asInternalName().equals(LAYOUT_OWNER)
+            && invoke.name().stringValue().equals(LAYOUT_METHOD) && invoke.type().stringValue().equals(LAYOUT_DESCRIPTOR);
     }
     private static boolean hasTrace(MethodModel method,String prefix){
         if(method.code().isEmpty())return false;

@@ -41,6 +41,19 @@
       ]
     },
     {
+      "title": "AMLL into SPW",
+      "config": "config.json",
+      "preferences": [
+        {
+          "key": "amll_animated_cover",
+          "type": "switch",
+          "title": "Share animated covers with AMLL",
+          "summary": "Send the current track’s video to the AMLL playback page. Turning this off withdraws the shared cover.",
+          "default_value": false
+        }
+      ]
+    },
+    {
       "title": "Local video files",
       "config": "config.json",
       "preferences": [

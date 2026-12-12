@@ -6,7 +6,7 @@
 
 <p align="center"><a href="README.md">English</a> | 简体中文</p>
 
-适用于 Salt Player Windows/Linux 版本的模组。将 `square_animated_artwork.mp4` 放在歌曲文件旁边，然后导入 `plugin-com.spw.animated.album.art-0.4.5.1.spmod`。
+适用于 Salt Player Windows/Linux 版本的模组。将 `square_animated_artwork.mp4` 放在歌曲文件旁边，然后导入 `plugin-com.spw.animated.album.art-0.4.7.spmod`。
 
 视频会在原生封面画布中替换静态封面的像素。亮度滤镜及其设置选项已移除，解码后的视频源颜色将直接显示。已有的 `dim_video` 设置将被忽略。
 
@@ -14,10 +14,9 @@
 
 随附 FFmpeg 的许可信息位于 `licenses/`。可使用 `build.ps1` 和 JDK 25 构建；构建还需要宿主程序归档文件以及已缓存的 Kotlin 2.4.20 编译器。
 
-## 版本 0.4.6：视频播放速度控制
+## 版本 0.4.7：
 
-- 新增可自定义的视频播放速度，范围为 0.5× 至 2.0×。
-- 调整播放速度无需重启插件即可生效。
+-
 
 ## 第三方致谢与许可
 
