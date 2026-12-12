@@ -21,6 +21,7 @@ Bundled FFmpeg licensing is in licenses/. Build with build.ps1 and JDK 25; requi
 - Added direct links to the GitHub repository and author's profile.
 - Added AMLL into SPW animated cover integration.
 - Added support for sharing local and cached animated covers with the AMLL redesigned playback page.
+- Added Force 1:1 video aspect ratio (enabled by default); turn it off to preserve the original aspect ratio.
 
 ## Third-party attribution and licensing
 

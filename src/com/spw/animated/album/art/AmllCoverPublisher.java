@@ -35,6 +35,14 @@ final class AmllCoverPublisher implements AutoCloseable {
                 && receiver.equals(event.getMBeanName()), null);
     }
 
+    boolean isActive() {
+        try {
+            return server.isRegistered(receiver) && Boolean.TRUE.equals(server.getAttribute(receiver, "Active"));
+        } catch (JMException | RuntimeException unavailable) {
+            return false;
+        }
+    }
+
     synchronized void update(String track, String audio, Path video) {
         if (closed) return;
         long generation = receiverGeneration.get();

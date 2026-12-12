@@ -36,6 +36,7 @@ public final class NativeVideo implements AutoCloseable {
         public void close(){reference.close();owner.close();}
     }
     private final Path ffmpeg,video;
+    private final boolean forceSquare;
     private final Consumer<Frame> output;
     private final Consumer<String> log;
     private final Deque<Frame> retired=new ArrayDeque<>();
@@ -47,7 +48,10 @@ public final class NativeVideo implements AutoCloseable {
     public void setLoopPause(boolean enabled){loopPause=enabled;}
     private volatile Process process;
     public NativeVideo(Path ffmpeg,Path video,Consumer<Frame> output,Consumer<String> log){
-        this.ffmpeg=ffmpeg;this.video=video;this.output=output;this.log=log;
+        this(ffmpeg,video,output,log,true);
+    }
+    public NativeVideo(Path ffmpeg,Path video,Consumer<Frame> output,Consumer<String> log,boolean forceSquare){
+        this.ffmpeg=ffmpeg;this.video=video;this.output=output;this.log=log;this.forceSquare=forceSquare;
     }
     public synchronized void start(){start(false);}
     /** Publish the opening frame, but do not advance until a native painter draws it. */
@@ -71,7 +75,7 @@ public final class NativeVideo implements AutoCloseable {
             while(running){
                 decoder=new ProcessBuilder(ffmpeg.toString(),"-nostdin","-hide_banner","-loglevel","error",
                     "-i",video.toString(),"-map","0:v:0","-an","-sn","-dn",
-                    "-vf","setpts=PTS-STARTPTS,fps="+FPS+",scale="+SIZE+":"+SIZE+":force_original_aspect_ratio=increase:flags=lanczos,crop="+SIZE+":"+SIZE,
+                    "-vf","setpts=PTS-STARTPTS,fps="+FPS+","+(forceSquare?CoverVideoAspect.SQUARE:CoverVideoAspect.FIT),
                     "-threads","1","-pix_fmt","bgra","-f","rawvideo","pipe:1")
                     .redirectError(ProcessBuilder.Redirect.DISCARD).start();
                 process=decoder;

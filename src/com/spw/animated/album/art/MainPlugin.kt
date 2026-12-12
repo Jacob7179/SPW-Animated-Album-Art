@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.*
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.xuncorp.spw.workshop.api.*
 import com.xuncorp.spw.workshop.api.hook.*
@@ -31,11 +32,12 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
     private var online:OnlineArtwork?=null
     private var onlineMonitor:CoroutineScope?=null
     private var amllCover:AmllCoverPublisher?=null
+    private data class VideoSource(val path:Path,val forceSquare:Boolean)
     private data class Source(val song:String?=null,val path:Path?=null,
-        val names:List<String> = listOf("square_animated_artwork.mp4","","","",""),val reflection:Boolean=true)
+        val names:List<String> = listOf("square_animated_artwork.mp4","","","",""),val reflection:Boolean=true,val forceSquare:Boolean=true)
     private class Stream(val decoder:NativeVideo,val frame:MutableState<NativeVideo.Frame?>,var users:Int)
     private data class Session(val source:Source,val fallback:Stream?,val bindings:Bindings)
-    private class Slot(val song:String,var path:Path?=null,var stream:Stream?=null,var resolved:Boolean=false,var seen:Long=0,var videoDrawn:Boolean=false)
+    private class Slot(val song:String,var video:VideoSource?=null,var stream:Stream?=null,var resolved:Boolean=false,var seen:Long=0,var videoDrawn:Boolean=false)
     private val origins=CoverOrigins()
     private var bootstrap:NativeCoverBootstrap?=null
     private val painterBindings=java.util.Collections.synchronizedMap(java.util.IdentityHashMap<Any,Bindings>())
@@ -47,7 +49,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         fun close(){
             slots.forEach{(painter,slot)->
                 if(painterBindings[painter]===this)painterBindings.remove(painter)
-                slot.path?.let{path->slot.stream?.let{release(path,it)}}
+                slot.video?.let{video->slot.stream?.let{release(video,it)}}
             }
             slots.clear();session=null
         }
@@ -58,24 +60,24 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                 val entry=iterator.next();val slot=entry.value
                 if(slot.seen<cutoff){
                     if(painterBindings[entry.key]===this)painterBindings.remove(entry.key)
-                    slot.path?.let{path->slot.stream?.let{release(path,it)}};iterator.remove()
+                    slot.video?.let{video->slot.stream?.let{release(video,it)}};iterator.remove()
                 }
             }
         }
     }
     private val paintingContext=ThreadLocal<Session?>()
-    private val streams=mutableMapOf<Path,Stream>()
-    @Synchronized private fun acquire(path:Path):Stream {
-        streams[path]?.let{it.users++;return it}
+    private val streams=mutableMapOf<VideoSource,Stream>()
+    @Synchronized private fun acquire(video:VideoSource):Stream {
+        streams[video]?.let{it.users++;return it}
         val state=mutableStateOf<NativeVideo.Frame?>(null)
-        val decoder=NativeVideo(ffmpeg,path,{state.value=it},::diagnostic)
+        val decoder=NativeVideo(ffmpeg,video.path,{state.value=it},::diagnostic,video.forceSquare)
         decoder.setLoopPause(pauseLoops)
         decoder.setPlaybackSpeed(playbackSpeed)
-        val stream=Stream(decoder,state,1);streams[path]=stream;decoder.prepare();return stream
+        val stream=Stream(decoder,state,1);streams[video]=stream;decoder.prepare();return stream
     }
-    @Synchronized private fun release(path:Path,stream:Stream){
-        if(streams[path]!==stream)return
-        if(--stream.users<=0){streams.remove(path);stream.decoder.close()}
+    @Synchronized private fun release(video:VideoSource,stream:Stream){
+        if(streams[video]!==stream)return
+        if(--stream.users<=0){streams.remove(video);stream.decoder.close()}
     }
     @Synchronized private fun updateLoopPause(value:Boolean){
         if(pauseLoops==value)return
@@ -102,7 +104,8 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         diagnostic("Native cover target: ${coverTarget.owner()}.${coverTarget.method()} in ${coverTarget.caller()}; decoder=$ffmpeg")
         settings=WorkshopApi.manager.createConfigManager().getConfig()
         updatePlaybackSpeed(VideoSpeed.parse(settings?.get("video_speed","1.0")?:"1.0"))
-        online=OnlineArtwork(OnlineArtwork.cacheDirectory(settings,root),ffmpeg,java.util.function.Consumer<String>{diagnostic(it)})
+        val artworkCache=OnlineArtwork.cacheDirectory(settings,root)
+        online=OnlineArtwork(artworkCache,ffmpeg,java.util.function.Consumer<String>{diagnostic(it)})
         bootstrap=NativeCoverBootstrap(origins,java.util.function.Supplier<String?>{WorkshopApi.playback.getCurrentMediaItem()?.path},java.util.function.Consumer<String>{diagnostic(it)})
         enabled=true;diagnostic("Starting native image-painter renderer: host owns small/large cover transitions")
         try{
@@ -144,11 +147,12 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                         slot.seen=System.nanoTime()
                         val source=context.source
                         // Resolve the painter's own song, even if playback already moved on.
-                        val ownPath=if(CoverOrigins.sameSong(slot.song,source.song))source.path else if(slot.resolved)slot.path else SongVideoPath.find(slot.song,source.names)
-                        if(!slot.resolved||slot.path!=ownPath){
-                            slot.path?.let{path->slot.stream?.let{release(path,it)}}
-                            slot.path=ownPath;slot.stream=ownPath?.let{acquire(it)};slot.resolved=true
-                            diagnostic("Painter source bound: ${slot.song} -> ${slot.path}")
+                        val ownPath=if(CoverOrigins.sameSong(slot.song,source.song))source.path else if(slot.resolved)slot.video?.path else SongVideoPath.find(slot.song,source.names)
+                        val ownVideo=ownPath?.let{VideoSource(it,source.forceSquare)}
+                        if(!slot.resolved||slot.video!=ownVideo){
+                            slot.video?.let{video->slot.stream?.let{release(video,it)}}
+                            slot.video=ownVideo;slot.stream=ownVideo?.let{acquire(it)};slot.resolved=true
+                            diagnostic("Painter source bound: ${slot.song} -> ${ownPath}")
                         }
                         // Never borrow another song's frame while this decoder warms up.
                         val frame=slot.stream?.frame?.value
@@ -168,6 +172,8 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
             // Resolve artwork and publish to AMLL independently of the native cover UI.
             onlineMonitor=CoroutineScope(SupervisorJob()+Dispatchers.IO).also{scope->scope.launch{
                 var previous=""
+                var requestedSquare:CoverVideoAspect.Source?=null
+                var squareJob:Deferred<Path?>?=null
                 while(isActive&&enabled){
                     runCatching{
                         val config=settings;config?.reload()
@@ -181,7 +187,25 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                         if(status!=previous){previous=status;diagnostic(status)}
                         val video=local ?: online?.lookup(artist,media?.album)
                         val shareWithAmll=config?.get("amll_animated_cover",true)?:true
-                        publisher?.update(media?.id,media?.path,video.takeIf{shareWithAmll})
+                        val share=video.takeIf{shareWithAmll&&publisher?.isActive()==true}
+                        val forceSquare=config?.get(CoverVideoAspect.SETTING,true)?:true
+                        val square=share?.takeIf{forceSquare}?.let{CoverVideoAspect.Source.read(it)}
+                        if(square!=requestedSquare){
+                            squareJob?.cancel()
+                            requestedSquare=square
+                            squareJob=square?.let{input->async{
+                                try {
+                                    runInterruptible { CoverVideoAspect.forAmll(ffmpeg,artworkCache.resolve("square"),input) }
+                                } catch(cancelled:CancellationException){
+                                    throw cancelled
+                                } catch(error:Exception){
+                                    diagnostic("AMLL square cover preparation failed: $error")
+                                    null
+                                }
+                            }}
+                        }
+                        val ready=if(forceSquare) squareJob?.takeIf{it.isCompleted}?.await() else share
+                        publisher?.update(media?.id,media?.path,ready)
                     }.onFailure{diagnostic("Online artwork monitor failed: $it")}
                     delay(1000)
                 }
@@ -206,22 +230,23 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                     val path=local ?: online?.lookup(artist,media?.album)
                     val status="song=$song; video=$path"
                     if(last!=status){last=status;diagnostic(status)}
-                    Source(song,path,names,config?.get("video_reflection",true)?:true)
+                    Source(song,path,names,config?.get("video_reflection",true)?:true,
+                        config?.get(CoverVideoAspect.SETTING,true)?:true)
                 }.onFailure{diagnostic("Lookup failed: $it")}.getOrDefault(Source())}
                 delay(100)
             }
         }
         // Prewarm the current decoder; painters only render their own streams.
-        var displayed by remember{mutableStateOf<Pair<Path,Stream>?>(null)}
-        LaunchedEffect(source.path){
-            val path=source.path
-            if(path==null){displayed?.let{release(it.first,it.second)};displayed=null}
+        var displayed by remember{mutableStateOf<Pair<VideoSource,Stream>?>(null)}
+        val video=source.path?.let{VideoSource(it,source.forceSquare)}
+        LaunchedEffect(video){
+            if(video==null){displayed?.let{release(it.first,it.second)};displayed=null}
             else{
-                val next=acquire(path);var adopted=false
+                val next=acquire(video);var adopted=false
                 try{
                     while(enabled&&next.frame.value==null)delay(16)
-                    if(enabled){val previous=displayed;displayed=path to next;adopted=true;previous?.let{release(it.first,it.second)}}
-                }finally{if(!adopted)release(path,next)}
+                    if(enabled){val previous=displayed;displayed=video to next;adopted=true;previous?.let{release(it.first,it.second)}}
+                }finally{if(!adopted)release(video,next)}
             }
         }
         DisposableEffect(Unit){onDispose{displayed?.let{release(it.first,it.second)};displayed=null}}
@@ -292,8 +317,11 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
 
 /** Native cover layers own clipping and corner shape; only replace the pixels. */
 internal fun DrawScope.drawNativeVideoFrame(bitmap:ImageBitmap,alpha:Float=1f,colorFilter:ColorFilter?=null){
+    val edge=minOf(size.width,size.height).roundToInt()
+    if(edge<=0)return
     drawImage(bitmap,alpha=alpha,colorFilter=colorFilter,
-        dstSize=IntSize(size.width.roundToInt(),size.height.roundToInt()),filterQuality=FilterQuality.High)
+        dstOffset=IntOffset(((size.width-edge)/2).roundToInt(),((size.height-edge)/2).roundToInt()),
+        dstSize=IntSize(edge,edge),filterQuality=FilterQuality.High)
 }
 /** Mirror the live frame below the cover and fade it out in an isolated layer. */
 internal fun DrawScope.drawVideoReflection(bitmap:ImageBitmap,width:Float,height:Float,radius:Float,gap:Float) {

@@ -18,6 +18,13 @@
       "config": "config.json",
       "preferences": [
         {
+          "key": "force_square_video",
+          "type": "switch",
+          "title": "Force 1:1 video aspect ratio",
+          "summary": "Crop videos to a square for the native cover and for sharing with AMLL. Turn off to preserve the original video proportions.",
+          "default_value": true
+        },
+        {
           "key": "video_reflection",
           "type": "switch",
           "title": "Video reflection",

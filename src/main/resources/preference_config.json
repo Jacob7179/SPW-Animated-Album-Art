@@ -18,6 +18,13 @@
       "config": "config.json",
       "preferences": [
         {
+          "key": "force_square_video",
+          "type": "switch",
+          "title": "强制 1:1 视频比例",
+          "summary": "将原生动态封面和共享给 AMLL 的视频居中裁成正方形。关闭后保留视频原始比例。",
+          "default_value": true
+        },
+        {
           "key": "video_reflection",
           "type": "switch",
           "title": "视频倒影",
