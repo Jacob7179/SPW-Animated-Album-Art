@@ -51,9 +51,7 @@ final class AmllCoverPublisher implements AutoCloseable {
             Cover cover = new Cover(track == null ? "" : track, audio == null ? "" : audio,
                 video.toAbsolutePath().normalize());
             if (cover.equals(accepted)) return;
-            if (Boolean.TRUE.equals(server.invoke(receiver, "submitCover",
-                    new Object[]{PROVIDER, cover.track(), cover.audio(), cover.video().toString()},
-                    new String[]{STRING, STRING, STRING, STRING}))) {
+            if (submit(cover)) {
                 accepted = cover;
                 acceptedGeneration = generation;
                 log.accept("AMLL accepted animated cover: " + cover.video());
@@ -62,6 +60,21 @@ final class AmllCoverPublisher implements AutoCloseable {
             }
         } catch (JMException | RuntimeException unavailable) {
             // Registration and playback can change before the next poll.
+        }
+    }
+
+    private boolean submit(Cover cover) throws JMException {
+        String path = cover.video().toString();
+        try {
+            return Boolean.TRUE.equals(server.invoke(receiver, "submitCoverWithMode",
+                new Object[]{PROVIDER, cover.track(), cover.audio(), path, "replace"},
+                new String[]{STRING, STRING, STRING, STRING, STRING}));
+        } catch (javax.management.ReflectionException unsupportedOperation) {
+            // Early protocol 1 receivers only expose submitCover and use replacement rendering.
+            if (!(unsupportedOperation.getCause() instanceof NoSuchMethodException)) throw unsupportedOperation;
+            return Boolean.TRUE.equals(server.invoke(receiver, "submitCover",
+                new Object[]{PROVIDER, cover.track(), cover.audio(), path},
+                new String[]{STRING, STRING, STRING, STRING}));
         }
     }
 
