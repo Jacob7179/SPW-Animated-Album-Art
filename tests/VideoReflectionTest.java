@@ -26,8 +26,12 @@ public class VideoReflectionTest {
   try(var frame=new NativeVideo.Frame(pixels,picture)){
    render(target,frame,true);
   }
-  if(target.getColor(50,startY-1)!=0 || (target.getColor(50,startY)>>>24)<35)
-   throw new AssertionError("Reflection must start at the visible video's bottom edge");
+  int seam=target.getColor(50,startY)>>>24, inner=target.getColor(50,startY+5)>>>24;
+  if(target.getColor(50,startY-1)!=0 || seam<12 || inner<=seam)
+   throw new AssertionError("Reflection should soften inward from the visible video's bottom edge");
+  int edgeX=left*100/NativeVideo.SIZE+1;
+  if((target.getColor(edgeX,startY+7)>>>24)>=(target.getColor(50,startY+7)>>>24))
+   throw new AssertionError("Reflection sides must fade before the center");
   if(left>0 && target.getColor(8,startY+2)!=0)throw new AssertionError("Reflection leaked into side padding");
  }
  public static void main(String[] args)throws Exception {

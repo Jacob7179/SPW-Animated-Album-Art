@@ -28,6 +28,56 @@ public final class HostCoverTarget {
             Class.forName("kotlin.jvm.functions.Function3",false,loader),Class.forName("androidx.compose.runtime.Composer",false,loader),int.class,int.class);
         original.setAccessible(true);return target;
     }
+    private static final String PICTURE_TRACE="com.xuncorp.voxzen.ui.player.SquareCover (FullScreenCover.kt:";
+    private static final String PAINTER="androidx/compose/ui/graphics/painter/Painter";
+    public record PictureTarget(Method intrinsic,Method cover) {
+        private static final StackWalker STACK=StackWalker.getInstance();
+        public boolean inCover(){
+            return STACK.walk(frames->frames.anyMatch(frame->frame.getClassName().equals(cover.getDeclaringClass().getName())
+                &&frame.getMethodName().equals(cover.getName())
+                &&frame.getDescriptor().equals("(Landroidx/compose/ui/graphics/painter/Painter;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Landroidx/compose/runtime/Composer;I)V")));
+        }
+    }
+
+    public static PictureTarget resolvePicture(ClassLoader loader,Target layout)throws Exception{
+        Class<?> caller=Class.forName(layout.caller(),false,loader);
+        Class<?> painter=Class.forName(PAINTER.replace('/','.'),false,loader);
+        Method getter=HostMethods.method(painter,long.class,false);
+        Class<?> anchor=Class.forName("com.xuncorp.voxzen.tag.TagParser",false,loader);
+        Path archive=hostArchive(anchor);
+        List<ClassModel> models=new ArrayList<>();
+        if(Files.isDirectory(archive)){
+            try(var paths=Files.walk(archive)){
+                for(Path path:paths.filter(p->p.toString().endsWith(".class")).toList())
+                    addPictureModel(models,Files.readAllBytes(path));
+            }
+        }else try(ZipFile zip=new ZipFile(archive.toFile())){
+            for(var entry:zip.stream().filter(e->e.getName().endsWith(".class")).toList()){
+                try(InputStream input=zip.getInputStream(entry)){addPictureModel(models,input.readAllBytes());}
+            }
+        }
+        var coverModel=models.stream().filter(m->m.thisClass().asInternalName().equals(caller.getName().replace('.','/')))
+            .findFirst().orElseThrow(()->new IOException("Native cover aspect source not found"));
+        var covers=coverModel.methods().stream().filter(m->hasTrace(m,PICTURE_TRACE)).toList();
+        if(covers.size()!=1)throw new IOException("Native cover aspect source is ambiguous");
+        var cover=caller.getDeclaredMethod(covers.getFirst().methodName().stringValue(),painter,
+            Class.forName("kotlin.jvm.functions.Function0",false,loader),Class.forName("kotlin.jvm.functions.Function0",false,loader),
+            Class.forName("androidx.compose.runtime.Composer",false,loader),int.class);
+        var nativePainters=models.stream().filter(m->m.superclass().map(c->c.asInternalName().equals(PAINTER)).orElse(false)
+            &&m.fields().stream().anyMatch(f->f.fieldType().stringValue().equals("Lorg/jetbrains/skia/Shader;"))
+            &&m.methods().stream().anyMatch(method->method.methodName().stringValue().equals(getter.getName())
+                &&method.methodType().stringValue().equals("()J"))).toList();
+        if(nativePainters.size()!=1)throw new IOException("Native cover painter aspect getter is ambiguous");
+        Class<?> nativePainter=Class.forName(nativePainters.getFirst().thisClass().asInternalName().replace('/','.'),false,loader);
+        return new PictureTarget(nativePainter.getDeclaredMethod(getter.getName()),cover);
+    }
+
+    private static void addPictureModel(List<ClassModel> models,byte[] bytes){
+        String ascii=new String(bytes,StandardCharsets.ISO_8859_1);
+        if(ascii.contains(PICTURE_TRACE)||(ascii.contains(PAINTER)&&ascii.contains("Lorg/jetbrains/skia/Shader;")
+                &&ascii.contains("getIntrinsicSize")))models.add(ClassFile.of().parse(bytes));
+    }
+
     static Path hostArchive(Class<?> anchor)throws IOException{
         String entry=anchor.getName().replace('.','/')+".class";
         LinkedHashSet<Path> candidates=new LinkedHashSet<>();
