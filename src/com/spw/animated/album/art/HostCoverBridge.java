@@ -19,7 +19,7 @@ public final class HostCoverBridge {
     };
     @SuppressWarnings("unchecked")
     public static void draw(List<Object> args, Modifier modifier, Composer composer) {
-        HostCoverTarget.draw(new Object[]{args.get(0),args.get(1),args.get(2),args.get(3),modifier,composer,0,0});
+        HostCoverTarget.draw(new Object[]{modifier,args.get(1),composer,0,0});
     }
 /** The decoder and mipmap painter share these exact native resource identities. */
     public static Object imageSource(Object result) {

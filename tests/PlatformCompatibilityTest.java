@@ -4,30 +4,28 @@ import java.lang.constant.*;
 import java.nio.file.*;
 import java.util.*;
 public class PlatformCompatibilityTest {
-    static byte[] cover(String owner,String method){
-        return ClassFile.of().build(ClassDesc.of(owner),c->c.withMethodBody(method,MethodTypeDesc.ofDescriptor(HostCoverTarget.DESCRIPTOR),ClassFile.ACC_PUBLIC|ClassFile.ACC_STATIC,
-            b->b.ldc(HostCoverTarget.COVER+"96)").pop().return_()));
-    }
-    static byte[] caller(String owner,String callee,String method,int calls){
-        return ClassFile.of().build(ClassDesc.of(owner),c->c.withMethodBody("render",MethodTypeDesc.ofDescriptor(HostCoverTarget.DESCRIPTOR),ClassFile.ACC_PUBLIC|ClassFile.ACC_STATIC,b->{
-            b.ldc(HostCoverTarget.CALLER+"13)").pop();
-            for(int i=0;i<calls;i++)b.aload(0).iload(1).iload(2).iload(3).aload(4).aload(5).iload(6).iload(7)
-                .invokestatic(ClassDesc.of(callee),method,MethodTypeDesc.ofDescriptor(HostCoverTarget.DESCRIPTOR));
+    static byte[] cover(String owner,String method,int calls){
+        return ClassFile.of().build(ClassDesc.of(owner),c->c.withMethodBody(method,MethodTypeDesc.ofDescriptor(HostCoverTarget.DESCRIPTOR),ClassFile.ACC_PUBLIC|ClassFile.ACC_STATIC,b->{
+            b.ldc(HostCoverTarget.COVER+"96)").pop();
+            for(int i=0;i<calls;i++)b.aload(4).aconst_null().aload(5).iconst_0().iconst_0()
+                .invokestatic(ClassDesc.of(HostCoverTarget.LAYOUT_OWNER.replace('/','.')),
+                    HostCoverTarget.LAYOUT_METHOD,MethodTypeDesc.ofDescriptor(HostCoverTarget.LAYOUT_DESCRIPTOR));
             b.return_();
         }));
     }
     static void check(boolean ok,String message){if(!ok)throw new AssertionError(message);}
     public static void main(String[] args)throws Exception{
         for(String tag:List.of("windows","linux","renamed")){
-            String target="fixture."+tag+".Cover",method="different_"+tag,site="fixture."+tag+".Caller";
-            var found=HostCoverTarget.inspectClasses(List.of(cover(target,method),caller(site,target,method,1)));
-            check(found.owner().equals(target)&&found.method().equals(method)&&found.caller().equals(site),"Obfuscation-specific name leaked");
-            try{HostCoverTarget.inspectClasses(List.of(cover(target,method),caller(site,target,method,2)));throw new AssertionError("Ambiguous call accepted");}
+            String site="fixture."+tag+".Cover",method="different_"+tag;
+            var found=HostCoverTarget.inspectClasses(List.of(cover(site,method,1)));
+            check(found.owner().equals("androidx.compose.animation.SharedTransitionScopeKt")
+                &&found.method().equals("SharedTransitionLayout")&&found.caller().equals(site),"Expected the native cover's inner layout");
+            try{HostCoverTarget.inspectClasses(List.of(cover(site,method,2)));throw new AssertionError("Ambiguous call accepted");}
             catch(java.io.IOException expected){}
         }
         if(args.length>0){
             var nativeTarget=HostCoverTarget.inspect(Path.of(args[0]));
-            check(nativeTarget.owner().equals("androidx.compose.ui.\u05d0")&&nativeTarget.caller().equals("androidx.compose.ui.\u05d7"),"Windows target changed");
+            check(nativeTarget.method().equals("SharedTransitionLayout"),"Expected a layout hook inside FullScreenCover");
             HostCoverTarget.resolve(PlatformCompatibilityTest.class.getClassLoader());
             System.out.println("PASS actual Windows host discovery and reflective native signature resolution");
         }

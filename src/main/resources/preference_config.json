@@ -41,6 +41,19 @@
       ]
     },
     {
+      "title": "AMLL into SPW",
+      "config": "config.json",
+      "preferences": [
+        {
+          "key": "amll_animated_cover",
+          "type": "switch",
+          "title": "向 AMLL 提供动态封面",
+          "summary": "将当前曲目的视频提供给 AMLL 的重构播放页。关闭后撤回已提供的封面。",
+          "default_value": false
+        }
+      ]
+    },
+    {
       "title": "本地视频文件",
       "config": "config.json",
       "preferences": [

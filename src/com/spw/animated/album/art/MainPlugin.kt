@@ -30,6 +30,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
     private lateinit var ffmpeg:Path
     private var online:OnlineArtwork?=null
     private var onlineMonitor:CoroutineScope?=null
+    private var amllCover:AmllCoverPublisher?=null
     private data class Source(val song:String?=null,val path:Path?=null,
         val names:List<String> = listOf("square_animated_artwork.mp4","","","",""),val reflection:Boolean=true)
     private class Stream(val decoder:NativeVideo,val frame:MutableState<NativeVideo.Frame?>,var users:Int)
@@ -126,7 +127,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
             }
             handles+=WorkshopApi.hookRegistrar.replaceComposable(
                 className=coverTarget.owner(),methodName=coverTarget.method(),inClass=coverTarget.caller(),
-                parameterTypes=listOf("kotlin.jvm.functions.Function0","boolean","boolean","boolean","androidx.compose.ui.Modifier")
+                parameterTypes=listOf("androidx.compose.ui.Modifier","kotlin.jvm.functions.Function3")
             ){call->CoverScope(call)}
             handles+=WorkshopApi.hookRegistrar.hookMethod(
                 className=nativeMethods.painterDraw().declaringClass.name,methodName=nativeMethods.painterDraw().name,
@@ -161,7 +162,10 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                 }
             }
             diagnostic("Native image painter registered; no video overlay or bounding-box redraw")
-            // Fetching must not depend on the full-screen cover composable being mounted.
+            val publisher=runCatching{AmllCoverPublisher(::diagnostic)}
+                .onFailure{diagnostic("AMLL cover integration unavailable: $it")}.getOrNull()
+            amllCover=publisher
+            // Resolve artwork and publish to AMLL independently of the native cover UI.
             onlineMonitor=CoroutineScope(SupervisorJob()+Dispatchers.IO).also{scope->scope.launch{
                 var previous=""
                 while(isActive&&enabled){
@@ -175,12 +179,14 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                         val artist=if(media?.albumArtist.isNullOrBlank())media?.artist else media?.albumArtist
                         val status="Online artwork monitor: enabled=$allow; song=${media?.path}; artist=$artist; album=${media?.album}; local=$local"
                         if(status!=previous){previous=status;diagnostic(status)}
-                        if(allow&&local==null)online?.lookup(artist,media?.album)
+                        val video=local ?: online?.lookup(artist,media?.album)
+                        val shareWithAmll=config?.get("amll_animated_cover",true)?:true
+                        publisher?.update(media?.id,media?.path,video.takeIf{shareWithAmll})
                     }.onFailure{diagnostic("Online artwork monitor failed: $it")}
                     delay(1000)
                 }
             }}
-        }catch(error:Throwable){diagnostic("Plugin startup/hooks failed: ${error.stackTraceToString()}");enabled=false;onlineMonitor?.cancel();onlineMonitor=null;bootstrap?.close();bootstrap=null;online?.close();online=null;handles.forEach{it.unhook()};handles.clear();throw error}
+        }catch(error:Throwable){diagnostic("Plugin startup/hooks failed: ${error.stackTraceToString()}");enabled=false;onlineMonitor?.cancel();onlineMonitor=null;amllCover?.close();amllCover=null;bootstrap?.close();bootstrap=null;online?.close();online=null;handles.forEach{it.unhook()};handles.clear();throw error}
     }
     @Composable private fun CoverScope(call:UiHookCall){
         val source by produceState(Source()){
@@ -223,7 +229,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         DisposableEffect(bindings){onDispose{bindings.close()}}
         val session=remember(source,displayed){Session(source,displayed?.second,bindings)}
         bindings.session=session
-        val original=call.argument<Modifier>(4)
+        val original=call.argument<Modifier?>(0)?:Modifier
         HostCoverBridge.draw(call.arguments,original.composed{NativePaintingContext(session)},currentComposer)
     }
     @Composable private fun NativePaintingContext(session:Session):Modifier {
@@ -279,7 +285,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         }
     }
     @Synchronized override fun stop(){
-        enabled=false;onlineMonitor?.cancel();onlineMonitor=null;bootstrap?.close();bootstrap=null;online?.close();online=null;handles.reversed().forEach{it.unhook()};handles.clear()
+        enabled=false;onlineMonitor?.cancel();onlineMonitor=null;amllCover?.close();amllCover=null;bootstrap?.close();bootstrap=null;online?.close();online=null;handles.reversed().forEach{it.unhook()};handles.clear()
         streams.values.forEach{it.decoder.close()};streams.clear();painterBindings.clear();origins.clear();settings=null
     }
 }
