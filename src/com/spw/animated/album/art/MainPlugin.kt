@@ -10,7 +10,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -35,7 +34,10 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
     private data class VideoSource(val path:Path,val forceSquare:Boolean)
     private data class Source(val song:String?=null,val path:Path?=null,
         val names:List<String> = listOf("square_animated_artwork.mp4","","","",""),val reflection:Boolean=true,val forceSquare:Boolean=true)
-    private class Stream(val decoder:NativeVideo,val frame:MutableState<NativeVideo.Frame?>,var users:Int)
+    @Volatile private var latestSource=Source()
+    private class Stream(val decoder:NativeVideo,val frame:MutableState<NativeVideo.Frame?>,var users:Int){
+        var idleGeneration=0L
+    }
     private data class Session(val source:Source,val fallback:Stream?,val bindings:Bindings)
     private class Slot(val song:String,var video:VideoSource?=null,var stream:Stream?=null,var resolved:Boolean=false,var seen:Long=0,var videoDrawn:Boolean=false)
     private val origins=CoverOrigins()
@@ -65,7 +67,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
             }
         }
     }
-    private val paintingContext=ThreadLocal<Session?>()
+    private val reflectionFrames=ThreadLocal<java.util.IdentityHashMap<Any,NativeVideo.Frame>?>()
     private val streams=mutableMapOf<VideoSource,Stream>()
     @Synchronized private fun acquire(video:VideoSource):Stream {
         streams[video]?.let{it.users++;return it}
@@ -77,7 +79,18 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
     }
     @Synchronized private fun release(video:VideoSource,stream:Stream){
         if(streams[video]!==stream)return
-        if(--stream.users<=0){streams.remove(video);stream.decoder.close()}
+        if(--stream.users!=0)return
+        val generation=++stream.idleGeneration
+        // A native cover can unmount before its replacement painter attaches.
+        java.util.concurrent.CompletableFuture.delayedExecutor(3,java.util.concurrent.TimeUnit.SECONDS).execute{
+            expireStream(video,stream,generation)
+        }
+    }
+    @Synchronized private fun expireStream(video:VideoSource,stream:Stream,generation:Long){
+        if(streams[video]===stream&&stream.users==0&&stream.idleGeneration==generation){
+            streams.remove(video)
+            stream.decoder.close()
+        }
     }
     @Synchronized private fun updateLoopPause(value:Boolean){
         if(pauseLoops==value)return
@@ -103,6 +116,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         diagnostic("Resolved native methods: $nativeMethods")
         diagnostic("Native cover target: ${coverTarget.owner()}.${coverTarget.method()} in ${coverTarget.caller()}; decoder=$ffmpeg")
         settings=WorkshopApi.manager.createConfigManager().getConfig()
+        latestSource=Source(forceSquare=settings?.get(CoverVideoAspect.SETTING,true)?:true)
         updatePlaybackSpeed(VideoSpeed.parse(settings?.get("video_speed","1.0")?:"1.0"))
         val artworkCache=OnlineArtwork.cacheDirectory(settings,root)
         online=OnlineArtwork(artworkCache,ffmpeg,java.util.function.Consumer<String>{diagnostic(it)})
@@ -146,16 +160,9 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                         if(slot==null)return@before
                         slot.seen=System.nanoTime()
                         val source=context.source
-                        // Resolve the painter's own song, even if playback already moved on.
-                        val ownPath=if(CoverOrigins.sameSong(slot.song,source.song))source.path else if(slot.resolved)slot.video?.path else SongVideoPath.find(slot.song,source.names)
-                        val ownVideo=ownPath?.let{VideoSource(it,source.forceSquare)}
-                        if(!slot.resolved||slot.video!=ownVideo){
-                            slot.video?.let{video->slot.stream?.let{release(video,it)}}
-                            slot.video=ownVideo;slot.stream=ownVideo?.let{acquire(it)};slot.resolved=true
-                            diagnostic("Painter source bound: ${slot.song} -> ${ownPath}")
-                        }
+                        resolveStream(slot,source)
                         // Never borrow another song's frame while this decoder warms up.
-                        val frame=slot.stream?.frame?.value
+                        val frame=reflectionFrames.get()?.get(painter)?:slot.stream?.frame?.value
                         if(frame!=null){
                             if(!slot.videoDrawn){slot.videoDrawn=true;diagnostic("Video frame drawn inside native painter: ${slot.song}")}
                             (call.args[0] as DrawScope).drawNativeVideoFrame(frame.bitmap,call.args[2] as Float,call.args[3] as ColorFilter?)
@@ -213,7 +220,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         }catch(error:Throwable){diagnostic("Plugin startup/hooks failed: ${error.stackTraceToString()}");enabled=false;onlineMonitor?.cancel();onlineMonitor=null;amllCover?.close();amllCover=null;bootstrap?.close();bootstrap=null;online?.close();online=null;handles.forEach{it.unhook()};handles.clear();throw error}
     }
     @Composable private fun CoverScope(call:UiHookCall){
-        val source by produceState(Source()){
+        val source by produceState(latestSource){
             var last:String?=null
             while(isActive&&enabled){
                 value=withContext(Dispatchers.IO){runCatching{
@@ -231,8 +238,8 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                     val status="song=$song; video=$path"
                     if(last!=status){last=status;diagnostic(status)}
                     Source(song,path,names,config?.get("video_reflection",true)?:true,
-                        config?.get(CoverVideoAspect.SETTING,true)?:true)
-                }.onFailure{diagnostic("Lookup failed: $it")}.getOrDefault(Source())}
+                        config?.get(CoverVideoAspect.SETTING,true)?:true).also{latestSource=it}
+                }.onFailure{diagnostic("Lookup failed: $it")}.getOrDefault(latestSource)}
                 delay(100)
             }
         }
@@ -263,8 +270,6 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         return Modifier.onGloballyPositioned{
             coordinates=it;registerPainters(it,session)
         }.drawWithContent{
-            val previous=paintingContext.get()
-            paintingContext.set(session)
             try{
                 // Native graphics layers may cache the initial still. Observe video
                 // frames here and invalidate only the cover's image layer caches.
@@ -275,15 +280,100 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                     if(!session.bindings.frameLogged){session.bindings.frameLogged=true;diagnostic("Root observed live video frame; refreshing image layers")}
                     presented[0]=videoFrame;HostCoverBridge.invalidateImages(root)
                 }
-                val image=root?.let{HostCoverBridge.imageCoordinates(it)}
+                val covers=root?.takeIf{it.isAttached}?.let{HostCoverBridge.coverImages(it)}
+                    .orEmpty().filter{it.coordinates().isAttached}
                 val hideReflection=!session.source.reflection&&(session.source.path!=null||session.fallback!=null)
-                if(hideReflection&&root!=null&&image!=null&&root.isAttached&&image.isAttached){
-                    val bounds=root.localBoundingBoxOf(image,false)
-                    drawContext.canvas.save()
-                    try{drawContext.canvas.clipRect(0f,0f,size.width,bounds.bottom);drawContent()}
-                    finally{drawContext.canvas.restore()}
-                }else drawContent()
-            }finally{paintingContext.set(previous);session.bindings.prune()}
+                if(root==null||covers.isEmpty()){
+                    drawContent()
+                }else{
+                    val layers=covers.map{cover->
+                        val image=cover.coordinates()
+                        val slot=session.bindings.slots[cover.painter()]
+                        if(slot!=null)resolveStream(slot,session.source)
+                        val frame=slot?.stream?.frame?.value
+                        val picture=frame?.picture
+                        val fitted=if(picture!=null&&picture!=NativeVideo.Picture.FULL)
+                            fittedPictureBounds(picture,image.size.width.toFloat(),image.size.height.toFloat()) else null
+                        CoverLayer(image,cover.painter(),slot?.song,frame,fitted)
+                    }
+                    if(layers.any{it.fitted!=null}){
+                        drawAspectLayers(root,layers,session.source.reflection,session.source.song)
+                    }else if(hideReflection){
+                        val bottom=layers.maxOf{root.localBoundingBoxOf(it.image,false).bottom}
+                        val canvas=drawContext.canvas
+                        canvas.save()
+                        try{canvas.clipRect(0f,0f,size.width,bottom);drawContent()}
+                        finally{canvas.restore()}
+                    }else drawContent()
+                }
+            }finally{session.bindings.prune()}
+        }
+    }
+    private data class CoverLayer(
+        val image:LayoutCoordinates,val painter:Any,val song:String?,val frame:NativeVideo.Frame?,val fitted:Rect?
+    )
+
+    private fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.drawAspectLayers(
+        root:LayoutCoordinates,layers:List<CoverLayer>,showVideoReflection:Boolean,currentSong:String?
+    ){
+        // Both the outgoing and incoming cover can be drawn in the same shared transition.
+        val current=layers.filter{CoverOrigins.sameSong(it.song,currentSong)}
+            .maxByOrNull{it.image.size.let{size->size.width.toLong()*size.height}}
+        val outline=DrawPath()
+        var reflectionMatrix:Matrix?=null
+        layers.forEach{layer->
+            val matrix=Matrix()
+            root.transformFrom(layer.image,matrix)
+            if(layer===current)reflectionMatrix=matrix
+            val width=layer.image.size.width.toFloat()
+            val height=layer.image.size.height.toFloat()
+            // Keep the host's mirror only while its own (unfitted) cover is current.
+            val nativeReflection=layer===current&&layer.fitted==null&&(layer.frame==null||showVideoReflection)
+            val bounds=layer.fitted?:Rect(0f,0f,width,if(nativeReflection)height*2f else height)
+            val mask=DrawPath().apply{
+                if(layer.fitted==null)addRect(bounds)
+                else addRoundRect(androidx.compose.ui.geometry.RoundRect(bounds,
+                    androidx.compose.ui.geometry.CornerRadius(minOf(bounds.width,bounds.height)*.035f)))
+                transform(matrix)
+            }
+            outline.addPath(mask)
+        }
+        val canvas=drawContext.canvas
+        val frames=java.util.IdentityHashMap<Any,NativeVideo.Frame>()
+        layers.forEach{layer->
+            val painter=layer.painter
+            val frame=layer.frame
+            if(frame!=null)frames[painter]=frame
+        }
+        val previous=reflectionFrames.get()
+        canvas.save()
+        try{
+            reflectionFrames.set(frames)
+            canvas.clipPath(outline)
+            drawContent()
+        }finally{
+            if(previous==null)reflectionFrames.remove() else reflectionFrames.set(previous)
+            canvas.restore()
+        }
+        if(!showVideoReflection||current?.fitted==null)return
+        val matrix=reflectionMatrix?:return
+        val frame=current.frame?:return
+        canvas.save()
+        try{
+            canvas.clipPath(outline,ClipOp.Difference)
+            canvas.concat(matrix)
+            drawFittedVideoReflection(frame,current.image.size.width.toFloat(),current.image.size.height.toFloat())
+        }finally{canvas.restore()}
+    }
+
+    private fun resolveStream(slot:Slot,source:Source){
+        // Resolve the painter's own song, even if playback already moved on.
+        val ownPath=if(CoverOrigins.sameSong(slot.song,source.song))source.path else if(slot.resolved)slot.video?.path else SongVideoPath.find(slot.song,source.names)
+        val ownVideo=ownPath?.let{VideoSource(it,source.forceSquare)}
+        if(!slot.resolved||slot.video!=ownVideo){
+            slot.video?.let{video->slot.stream?.let{release(video,it)}}
+            slot.video=ownVideo;slot.stream=ownVideo?.let{acquire(it)};slot.resolved=true
+            diagnostic("Painter source bound: ${slot.song} -> ${ownPath}")
         }
     }
     private fun registerPainters(root:LayoutCoordinates,session:Session){
@@ -323,8 +413,41 @@ internal fun DrawScope.drawNativeVideoFrame(bitmap:ImageBitmap,alpha:Float=1f,co
         dstOffset=IntOffset(((size.width-edge)/2).roundToInt(),((size.height-edge)/2).roundToInt()),
         dstSize=IntSize(edge,edge),filterQuality=FilterQuality.High)
 }
+/** Map FFmpeg's picture within the centered square used by the native painter. */
+internal fun fittedPictureBounds(picture:NativeVideo.Picture,coverWidth:Float,coverHeight:Float):Rect?{
+    val edge=minOf(coverWidth,coverHeight).roundToInt()
+    if(edge<=0)return null
+    val scale=edge.toFloat()/NativeVideo.SIZE
+    val left=((coverWidth-edge)/2).roundToInt()+picture.left()*scale
+    val top=((coverHeight-edge)/2).roundToInt()+picture.top()*scale
+    return Rect(left,top,left+picture.width()*scale,top+picture.height()*scale)
+}
+
+internal fun DrawScope.drawFittedVideoReflection(frame:NativeVideo.Frame,coverWidth:Float,coverHeight:Float){
+    val picture=frame.picture?:return
+    val bounds=fittedPictureBounds(picture,coverWidth,coverHeight)?:return
+    val canvas=drawContext.canvas
+    canvas.save()
+    try{
+        canvas.translate(bounds.left,bounds.top)
+        drawVideoReflection(frame.bitmap,bounds.width,bounds.height,minOf(bounds.width,bounds.height)*.035f,0f,picture)
+    }finally{canvas.restore()}
+}
+
 /** Mirror the live frame below the cover and fade it out in an isolated layer. */
-internal fun DrawScope.drawVideoReflection(bitmap:ImageBitmap,width:Float,height:Float,radius:Float,gap:Float) {
+internal fun DrawScope.drawVideoReflection(bitmap:ImageBitmap,width:Float,height:Float,radius:Float,gap:Float) =
+    drawVideoReflection(bitmap,width,height,radius,gap,NativeVideo.Picture.FULL)
+
+private fun DrawScope.drawVideoReflection(bitmap:ImageBitmap,width:Float,height:Float,radius:Float,gap:Float,picture:NativeVideo.Picture) {
+    drawCoverReflection(width,height,radius,gap){
+        drawImage(bitmap,srcOffset=IntOffset(picture.left(),picture.top()),
+            srcSize=IntSize(picture.width(),picture.height()),
+            dstSize=IntSize(width.roundToInt(),height.roundToInt()),filterQuality=FilterQuality.High)
+    }
+}
+
+private fun DrawScope.drawCoverReflection(width:Float,height:Float,radius:Float,gap:Float,drawArtwork:()->Unit){
+    if(width<=0f||height<=0f)return
     val top=height+gap
     val reflectionHeight=height*.45f
     val bounds=Rect(0f,top,width,top+reflectionHeight)
@@ -340,7 +463,7 @@ internal fun DrawScope.drawVideoReflection(bitmap:ImageBitmap,width:Float,height
                 canvas.scale(1f,-1f)
                 val clip=DrawPath().apply{addRoundRect(androidx.compose.ui.geometry.RoundRect(Rect(0f,0f,width,height),androidx.compose.ui.geometry.CornerRadius(radius)))}
                 canvas.clipPath(clip,ClipOp.Intersect)
-                drawImage(bitmap,dstSize=IntSize(width.roundToInt(),height.roundToInt()),filterQuality=FilterQuality.High)
+                drawArtwork()
             } finally {canvas.restore()}
             drawRect(brush=Brush.verticalGradient(listOf(Color.Black,Color.Transparent),startY=top,endY=top+reflectionHeight),
                 topLeft=Offset(0f,top),size=Size(width,reflectionHeight),blendMode=BlendMode.DstIn)

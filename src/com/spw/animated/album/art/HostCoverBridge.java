@@ -46,10 +46,22 @@ public final class HostCoverBridge {
         }
         return null;
     }
-    public static LayoutCoordinates imageCoordinates(LayoutCoordinates root) {
-        if(!(root instanceof NodeCoordinator coordinator)) return null;
-        LayoutNode best=find(coordinator.getLayoutNode(), null);
-        return best==null ? null : best.getCoordinates();
+    public record CoverImage(LayoutCoordinates coordinates, Object painter) {}
+
+    public static List<CoverImage> coverImages(LayoutCoordinates root) {
+        if(!(root instanceof NodeCoordinator coordinator))return List.of();
+        var images=new java.util.ArrayList<CoverImage>();
+        collectCoverImages(coordinator.getLayoutNode(),images);
+        return images;
+    }
+
+    private static void collectCoverImages(LayoutNode node,List<CoverImage> images) {
+        if(!node.isAttached())return;
+        var painters=new java.util.ArrayList<Object>(1);
+        collectNodePainters(node,painters);
+        if(painters.size()==1&&painters.getFirst()!=null)
+            images.add(new CoverImage(node.getCoordinates(),painters.getFirst()));
+        for(LayoutNode child:children(node))collectCoverImages(child,images);
     }
     public static java.util.List<Object> painters(LayoutCoordinates root) {
         java.util.List<Object> result=new java.util.ArrayList<>();
@@ -98,6 +110,10 @@ public final class HostCoverBridge {
     }
     private static void collectPainters(LayoutNode node,java.util.List<Object> result){
         if(!node.isAttached())return;
+        collectNodePainters(node,result);
+        for(LayoutNode child:children(node))collectPainters(child,result);
+    }
+    private static void collectNodePainters(LayoutNode node,java.util.List<Object> result) {
         node.getModifier().any(element->{
             if(painterField.get(element.getClass()).isPresent()){
                 try{
@@ -106,7 +122,6 @@ public final class HostCoverBridge {
             }
             return false;
         });
-        for(LayoutNode child:children(node))collectPainters(child,result);
     }
     public static void invalidateImages(LayoutCoordinates root) {
         if(root instanceof NodeCoordinator coordinator)invalidateImages(coordinator.getLayoutNode());
@@ -143,18 +158,7 @@ public final class HostCoverBridge {
             invalidateImageLayer(node);
         for(LayoutNode child:children(node))invalidateImages(child);
     }
-    private static LayoutNode find(LayoutNode node, LayoutNode best) {
-        if(!node.isAttached()) return best;
-        boolean image=node.getModifier().any(element -> painterField.get(element.getClass()).isPresent());
-        if(image) {
-            if(best==null || area(node)>area(best)) best=node;
-        }
-        for(LayoutNode child:children(node)) best=find(child,best);
-        return best;
-    }
-    private static long area(LayoutNode node) {
-        return (long)node.getWidth()*node.getHeight();
-    }
+
 }
 
 

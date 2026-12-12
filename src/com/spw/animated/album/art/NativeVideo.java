@@ -13,10 +13,33 @@ import java.util.function.Consumer;
 /** Decode MP4 into local native-canvas frames. Never publish album-art changes. */
 public final class NativeVideo implements AutoCloseable {
     public static final int SIZE=512, FPS=30;
+    public record Picture(int left, int top, int width, int height) {
+        static final Picture FULL = new Picture(0, 0, SIZE, SIZE);
+
+        static Picture bounds(byte[] pixels) {
+            int left = SIZE, top = SIZE, right = -1, bottom = -1;
+            for (int y = 0; y < SIZE; y++) {
+                for (int x = 0; x < SIZE; x++) {
+                    if (pixels[(y * SIZE + x) * 4 + 3] == 0) continue;
+                    left = Math.min(left, x);
+                    right = Math.max(right, x);
+                    top = Math.min(top, y);
+                    bottom = y;
+                }
+            }
+            return right < 0 ? null : new Picture(left, top, right - left + 1, bottom - top + 1);
+        }
+    }
+
     public static final class Frame implements AutoCloseable {
+        private final Picture picture;
         private final RefCountedImageBitmap owner;
         private final RefCountedImageBitmap.Reference reference;
         Frame(byte[] pixels) throws IOException {
+            this(pixels, Picture.FULL);
+        }
+        Frame(byte[] pixels, Picture picture) throws IOException {
+            this.picture = picture;
             Bitmap bitmap=new Bitmap();
             if(!bitmap.installPixels(ImageInfo.Companion.makeN32Premul(SIZE,SIZE),pixels,SIZE*4)) {
                 bitmap.close();throw new IOException("Cannot allocate native video frame");
@@ -25,13 +48,14 @@ public final class NativeVideo implements AutoCloseable {
             owner=new RefCountedImageBitmap(bitmap);
             reference=owner.acquire();
         }
+        public Picture getPicture(){return picture;}
         public ImageBitmap getBitmap(){return reference.getBitmap();}
         public Frame snapshot() throws IOException {
             int[] colors=new int[SIZE*SIZE];
             getBitmap().readPixels(colors,0,0,SIZE,SIZE,0,SIZE);
             byte[] pixels=new byte[SIZE*SIZE*4];
             java.nio.ByteBuffer.wrap(pixels).order(java.nio.ByteOrder.nativeOrder()).asIntBuffer().put(colors);
-            return new Frame(pixels);
+            return new Frame(pixels,picture);
         }
         public void close(){reference.close();owner.close();}
     }
@@ -72,6 +96,7 @@ public final class NativeVideo implements AutoCloseable {
         boolean first=true;
         boolean completedLoop=false;
         try {
+            Picture picture=forceSquare?Picture.FULL:null;
             while(running){
                 decoder=new ProcessBuilder(ffmpeg.toString(),"-nostdin","-hide_banner","-loglevel","error",
                     "-i",video.toString(),"-map","0:v:0","-an","-sn","-dn",
@@ -91,7 +116,8 @@ public final class NativeVideo implements AutoCloseable {
                             break;
                         }
                         decoded=true;
-                        Frame frame=new Frame(pixels);
+                        if(picture==null)picture=Picture.bounds(pixels);
+                        Frame frame=new Frame(pixels,picture);
                         long remaining;
                         while(running && hasPresentedFrame && (remaining=VideoSpeed.intervalNanos(FPS,playbackSpeed)+(firstInLoop && completedLoop && loopPause?1_000_000_000L:0L)-(System.nanoTime()-lastFrame))>0)
                             java.util.concurrent.locks.LockSupport.parkNanos(Math.min(remaining,50_000_000L));
