@@ -16,7 +16,11 @@ Bundled FFmpeg licensing is in licenses/. Build with build.ps1 and JDK 25; requi
 
 ## Version 0.4.7: 
 
-- 
+- Improved online artwork fetching logic, allowing cached videos to play even when online fetching is disabled.
+- Reorganized plugin settings into dedicated sections for easier navigation.
+- Added direct links to the GitHub repository and author's profile.
+- Added AMLL into SPW animated cover integration.
+- Added support for sharing local and cached animated covers with the AMLL redesigned playback page.
 
 ## Third-party attribution and licensing
 
