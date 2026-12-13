@@ -19,6 +19,15 @@ public class VideoPictureTest {
         var picture = NativeVideo.Picture.bounds(pixels);
         if (!new NativeVideo.Picture(128, 0, 256, 512).equals(picture))
             throw new AssertionError("Wrong visible video bounds");
+        var squareSlot=MainPluginKt.coverEffectBounds(picture,400f,400f,false);
+        if (squareSlot.getLeft()!=100f || squareSlot.getRight()!=300f || squareSlot.getBottom()!=400f)
+            throw new AssertionError("Hover effect covers the portrait decoder margins");
+        var landscape=MainPluginKt.coverEffectBounds(new NativeVideo.Picture(0,128,512,256),400f,400f,false);
+        if (landscape.getTop()!=100f || landscape.getBottom()!=300f || landscape.getWidth()!=400f)
+            throw new AssertionError("Hover effect covers landscape letterboxing");
+        var nativeSlot=MainPluginKt.coverEffectBounds(picture,200f,400f,true);
+        if (nativeSlot.getLeft()!=0f || nativeSlot.getWidth()!=200f || nativeSlot.getBottom()!=400f)
+            throw new AssertionError("Native portrait cover was cropped twice");
         try (var frame = new NativeVideo.Frame(pixels,picture); var bitmap = new Bitmap()) {
             bitmap.allocPixels(ImageInfo.Companion.makeN32Premul(50,100));
             bitmap.erase(0);

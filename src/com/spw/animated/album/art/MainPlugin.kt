@@ -5,7 +5,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -316,17 +318,8 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                     if(!session.bindings.frameLogged){session.bindings.frameLogged=true;diagnostic("Root observed live video frame; refreshing image layers")}
                     presented[0]=videoFrame;HostCoverBridge.invalidateImages(root)
                 }
-                val hideReflection=!session.source.reflection&&session.source.path!=null
-                if(hideReflection&&root!=null&&root.isAttached){
-                    val bottom=HostCoverBridge.coverImages(root).asSequence()
-                        .map{it.coordinates()}.filter{it.isAttached}
-                        .maxOfOrNull{root.localBoundingBoxOf(it,false).bottom}
-                    if(bottom!=null){
-                        val canvas=drawContext.canvas
-                        canvas.save()
-                        try{canvas.clipRect(0f,0f,size.width,bottom);drawContent()}
-                        finally{canvas.restore()}
-                    }else drawContent()
+                if(root!=null&&root.isAttached){
+                    drawNativeCoverEffect(root,session)
                 }else drawContent()
             }finally{
                 if(previousCover==null)activeCoverDraw.remove() else activeCoverDraw.set(previousCover)
@@ -334,6 +327,48 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
             }
         }
     }
+    private fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.drawNativeCoverEffect(
+        root:LayoutCoordinates,session:Session
+    ){
+        val hideReflection=!session.source.reflection&&session.source.path!=null
+        if(session.source.forceSquare&&!hideReflection){
+            drawContent()
+            return
+        }
+        val covers=HostCoverBridge.coverImages(root).filter{it.coordinates().isAttached}
+        val canvas=drawContext.canvas
+        val cover=covers.singleOrNull()
+        val slot=cover?.let{session.bindings.slots[it.painter()]}
+        val picture=slot?.stream?.picture?.value
+        if(cover!=null&&picture!=null&&picture!=NativeVideo.Picture.FULL&&CoverOrigins.sameSong(slot.song,session.source.song)){
+            val image=cover.coordinates()
+            val width=image.size.width.toFloat()
+            val height=image.size.height.toFloat()
+            val bounds=coverEffectBounds(picture,width,height,usesNativeAspect(cover.painter(),slot))
+            if(bounds!=null){
+                val transform=Matrix()
+                root.transformFrom(image,transform)
+                val mask=androidx.compose.ui.graphics.Path().apply{
+                    val radius=CornerRadius(minOf(bounds.width,bounds.height)*.035f)
+                    addRoundRect(RoundRect(bounds,radius))
+                    // Preserve native reflection pixels below the image on the same centerline.
+                    if(!hideReflection)addRect(Rect(bounds.left,height,bounds.right,height*2f))
+                    transform(transform)
+                }
+                canvas.save()
+                try{canvas.clipPath(mask);drawContent()}
+                finally{canvas.restore()}
+                return
+            }
+        }
+        val bottom=if(hideReflection)covers.maxOfOrNull{root.localBoundingBoxOf(it.coordinates(),false).bottom} else null
+        if(bottom!=null){
+            canvas.save()
+            try{canvas.clipRect(0f,0f,size.width,bottom);drawContent()}
+            finally{canvas.restore()}
+        }else drawContent()
+    }
+
     private fun usesNativeAspect(painter:Any,slot:Slot?):Boolean =
         slot?.video?.let{nativeAspect[painter]==it}==true
 
@@ -412,6 +447,17 @@ internal fun pictureDestination(picture:NativeVideo.Picture,width:Float,height:F
     val left=(width-fittedWidth)/2f
     val top=(height-fittedHeight)/2f
     return Rect(left,top,left+fittedWidth,top+fittedHeight)
+}
+
+/** Match the video painter's destination, including decoder padding in legacy host layouts. */
+internal fun coverEffectBounds(picture:NativeVideo.Picture,width:Float,height:Float,nativeLayout:Boolean):Rect?{
+    if(nativeLayout)return pictureDestination(picture,width,height)
+    val edge=minOf(width,height).roundToInt()
+    if(edge<=0)return null
+    val scale=edge.toFloat()/NativeVideo.SIZE
+    val left=((width-edge)/2).roundToInt()+picture.left()*scale
+    val top=((height-edge)/2).roundToInt()+picture.top()*scale
+    return Rect(left,top,left+picture.width()*scale,top+picture.height()*scale)
 }
 
 internal fun DrawScope.drawVideoPicture(frame:NativeVideo.Frame,nativeLayout:Boolean,alpha:Float,colorFilter:ColorFilter?){
