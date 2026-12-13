@@ -222,16 +222,29 @@ public final class OnlineArtwork implements AutoCloseable {
             }
         }finally{connection.disconnect();}
     }
-    private String downloadSource(String url)throws Exception{
-        if(!URI.create(url).getPath().endsWith(".m3u8"))return url;
+    private record DownloadSource(String url,String playlist) {}
+    private DownloadSource downloadSource(String url)throws Exception{
+        if(!URI.create(url).getPath().toLowerCase(Locale.ROOT).endsWith(".m3u8"))return new DownloadSource(url,null);
         String text=playlist(url),selected=variant(text,url);
         if(selected!=null){url=selected;text=playlist(url);}
         String direct=singleFile(text,url);
-        if(direct!=null){log.accept("Online artwork: downloading complete single-file MP4");return direct;}
-        return url;
+        if(direct!=null){log.accept("Online artwork: downloading complete single-file MP4");return new DownloadSource(direct,url);}
+        return new DownloadSource(url,null);
     }
+    private boolean linux(){return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux");}
     private void download(String url,Path output) throws Exception {
-        url=downloadSource(url);
+        DownloadSource source=downloadSource(url);
+        try{
+            downloadVideo(source.url(),output);
+            validateVideo(output);
+        }catch(IOException failed){
+            if(!linux()||source.playlist()==null)throw failed;
+            log.accept("Online artwork: direct MP4 rejected; trying selected HLS playlist: "+failed.getMessage());
+            downloadVideo(source.playlist(),output);
+            validateVideo(output);
+        }
+    }
+    private void downloadVideo(String url,Path output)throws Exception{
         if(URI.create(url).getPath().toLowerCase(Locale.ROOT).endsWith(".mp4")){
             log.accept("Online artwork: Java HTTPS MP4 download (no FFmpeg TLS dependency)");
             Path original=Files.createTempFile(cache,"original-",".mp4"),rebased=null;
@@ -251,6 +264,17 @@ public final class OnlineArtwork implements AutoCloseable {
                     log.accept("Online artwork: keeping source for playback timestamp rebasing; external seeking may be limited: "+incompatibleRemux.getMessage());
                     Files.copy(remuxSource,output,StandardCopyOption.REPLACE_EXISTING);
                 }
+                if(linux()){
+                    // Diagnose source separately; never manufacture frames to hide a bad source.
+                    try{validateVideo(remuxSource);}catch(IOException badSource){
+                        log.accept("Online artwork: original MP4 validation failed: "+badSource.getMessage());
+                        throw badSource;
+                    }
+                    try{validateVideo(output);}catch(IOException badRemux){
+                        log.accept("Online artwork: remux validation failed; retaining validated source: "+badRemux.getMessage());
+                        Files.copy(remuxSource,output,StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
             }finally{Files.deleteIfExists(original);if(rebased!=null)Files.deleteIfExists(rebased);}
         }else{
             log.accept("Online artwork: FFmpeg HLS download");
@@ -259,10 +283,29 @@ public final class OnlineArtwork implements AutoCloseable {
                 "-map","0:v:0","-an","-sn","-dn","-t","120","-fs","104857600",
                 "-c:v","copy","-movflags","+faststart",output.toString()),90);
         }
-        // Use rawvideo explicitly: stripped Linux builds may lack null's default encoder.
-        log.accept("Online artwork: validating complete video");
-        run(List.of(ffmpeg.toString(),"-nostdin","-hide_banner","-loglevel","error","-xerror",
-            "-i",output.toString(),"-map","0:v:0","-an","-sn","-dn","-vf","setpts=PTS-STARTPTS,fps=30","-c:v","rawvideo","-threads","1","-f","null","-"),90);
+    }
+    static List<String> validationCommand(Path ffmpeg,Path video,boolean detectFreeze){
+        List<String> command=new ArrayList<>(List.of(ffmpeg.toString(),"-nostdin","-hide_banner","-loglevel",detectFreeze?"info":"error","-nostats","-xerror",
+            "-i",video.toString(),"-map","0:v:0","-an","-sn","-dn"));
+        if(detectFreeze)command.addAll(List.of("-vf","setpts=PTS-STARTPTS,freezedetect=n=-50dB:d=2"));
+        command.addAll(List.of("-vsync","0","-c:v","rawvideo","-threads","1","-f","null","-"));
+        return command;
+    }
+    static boolean frozenThroughout(String report){
+        // A sustained near-static clip starting at the beginning is suspicious;
+        // short intentional pauses or freezes later in the animation are not rejected.
+        var events=java.util.regex.Pattern.compile("lavfi\\.freezedetect\\.freeze_(start|end):\\s*([-+0-9.eE]+)").matcher(report);
+        Double start=null;boolean resumed=false;
+        while(events.find()){
+            if(events.group(1).equals("start")){if(start==null)start=Double.parseDouble(events.group(2));}
+            else resumed=true;
+        }
+        return start!=null&&start<=0.5&&!resumed;
+    }
+    private void validateVideo(Path video)throws Exception{
+        log.accept("Online artwork: validating original frame timing; "+video.getFileName());
+        String report=run(validationCommand(ffmpeg,video,linux()),90);
+        if(linux()&&frozenThroughout(report))throw new IOException("Video is nearly static throughout (freeze detection); refusing cache");
     }
     // Stream-copying with FFmpeg's default timestamp rebasing also rewrites the duration.
     // Apple fMP4s can contain a 10-second clip with timestamps running from 10 to 20.
@@ -346,7 +389,7 @@ public final class OnlineArtwork implements AutoCloseable {
         if(total<=32||(expected>=0&&total!=expected))throw new IOException("Incomplete artwork MP4: received "+total+", expected "+expected);
         return total;
     }
-    private void run(List<String> command,int seconds)throws Exception{
+    private String run(List<String> command,int seconds)throws Exception{
         if(!enabled||closed||Thread.currentThread().isInterrupted())throw new InterruptedException();
         Path errors=Files.createTempFile(cache,"ffmpeg-",".log");
         Process p;
@@ -361,6 +404,8 @@ public final class OnlineArtwork implements AutoCloseable {
                 try(InputStream input=Files.newInputStream(errors)){detail=new String(input.readNBytes(4096),StandardCharsets.UTF_8);}
                 throw new IOException("FFmpeg exit "+p.exitValue()+": "+detail);
             }
+            if(Files.size(errors)>4194304)throw new IOException("FFmpeg validation log too large");
+            return Files.readString(errors,StandardCharsets.UTF_8);
         }finally{p.destroyForcibly();if(process==p)process=null;try{Files.deleteIfExists(errors);}catch(IOException ignored){}}
     }
     public synchronized void close(){
