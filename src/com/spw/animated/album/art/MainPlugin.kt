@@ -35,8 +35,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
     private var amllCover:AmllCoverPublisher?=null
     private data class VideoSource(val path:Path,val forceSquare:Boolean)
     private data class Source(val song:String?=null,val path:Path?=null,
-        val names:List<String> = listOf("square_animated_artwork.mp4","","","",""),val reflection:Boolean=true,val forceSquare:Boolean=true,
-        val artworkGeneration:Int?=null)
+        val names:List<String> = listOf("square_animated_artwork.mp4","","","",""),val reflection:Boolean=true,val forceSquare:Boolean=true)
     private var latestSource by mutableStateOf(Source())
     private class Stream(val decoder:NativeVideo,val frame:MutableState<NativeVideo.Frame?>,var users:Int){
         var idleGeneration=0L
@@ -47,7 +46,6 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
     private val origins=CoverOrigins()
     private val nativeAspect=java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any,VideoSource>())
     private var bootstrap:NativeCoverBootstrap?=null
-    private var bootstrapRevision by mutableIntStateOf(0)
     private val painterBindings=java.util.Collections.synchronizedMap(java.util.IdentityHashMap<Any,Bindings>())
     private inner class Bindings {
         var session:Session?=null
@@ -126,7 +124,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         updatePlaybackSpeed(VideoSpeed.parse(settings?.get("video_speed","1.0")?:"1.0"))
         val artworkCache=OnlineArtwork.cacheDirectory(settings,root)
         online=OnlineArtwork(artworkCache,ffmpeg,java.util.function.Consumer<String>{diagnostic(it)})
-        bootstrap=NativeCoverBootstrap(origins,java.util.function.Supplier<String?>{WorkshopApi.playback.getCurrentMediaItem()?.path},java.util.function.Consumer<String>{diagnostic(it)},Runnable{bootstrapRevision++})
+        bootstrap=NativeCoverBootstrap(origins,java.util.function.Supplier<String?>{WorkshopApi.playback.getCurrentMediaItem()?.path},java.util.function.Consumer<String>{diagnostic(it)})
         enabled=true;diagnostic("Starting native image-painter renderer: host owns small/large cover transitions")
         try{
             // Capture the actual decoder request, not a later playback-state snapshot.
@@ -265,9 +263,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                     val status="song=$song; video=$path"
                     if(last!=status){last=status;diagnostic(status)}
                     Source(song,path,names,config?.get("video_reflection",true)?:true,
-                        config?.get(CoverVideoAspect.SETTING,true)?:true,
-                        if(path!=null)runCatching{HostMethods.artworkGeneration()}.getOrNull() else null
-                    ).also{latestSource=it}
+                        config?.get(CoverVideoAspect.SETTING,true)?:true).also{latestSource=it}
                 }.onFailure{diagnostic("Lookup failed: $it")}.getOrDefault(latestSource)}
                 delay(100)
             }
@@ -295,7 +291,6 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
     }
     @Composable private fun NativePaintingContext(session:Session):Modifier {
         val presented=remember{arrayOfNulls<NativeVideo.Frame>(1)}
-        val lastBootstrap=remember{intArrayOf(0)}
         val reflectionReady by remember(session.fallback){
             derivedStateOf{
                 val picture=session.fallback?.frame?.value?.picture
@@ -316,10 +311,8 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                 // frames here and invalidate only the cover's image layer caches.
                 val videoFrame=session.fallback?.frame?.value
                 val root=coordinates
-                val verified=bootstrapRevision
                 if(root!=null&&root.isAttached)registerPainters(root,session)
-                if(root!=null&&root.isAttached&&(verified!=lastBootstrap[0]||videoFrame!=null&&videoFrame!==presented[0])){
-                    lastBootstrap[0]=verified
+                if(videoFrame!=null&&videoFrame!==presented[0]&&root!=null&&root.isAttached){
                     if(!session.bindings.frameLogged){session.bindings.frameLogged=true;diagnostic("Root observed live video frame; refreshing image layers")}
                     presented[0]=videoFrame;HostCoverBridge.invalidateImages(root)
                 }

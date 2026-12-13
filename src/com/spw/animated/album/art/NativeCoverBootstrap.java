@@ -15,27 +15,21 @@ public final class NativeCoverBootstrap implements AutoCloseable {
     private final CoverOrigins origins;
     private final Supplier<String> currentSong;
     private final Consumer<String> log;
-    private record Attempt(WeakReference<Object> token,String song,int revision) {}
-    private final ArrayList<Attempt> attempted=new ArrayList<>();
-    private final Runnable redraw;
+    private final ArrayList<WeakReference<Object>> attempted=new ArrayList<>();
     private final ExecutorService worker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"AnimatedCover-existing-cover");t.setDaemon(true);return t;});
     private volatile boolean closed;
-    public NativeCoverBootstrap(CoverOrigins origins,Supplier<String> currentSong,Consumer<String> log,Runnable redraw){
-        this.origins=origins;this.currentSong=currentSong;this.log=log;this.redraw=redraw;
+    public NativeCoverBootstrap(CoverOrigins origins,Supplier<String> currentSong,Consumer<String> log){
+        this.origins=origins;this.currentSong=currentSong;this.log=log;
     }
     public synchronized void offer(Object painter,String song){
         if(closed||song==null||!CoverOrigins.sameSong(song,currentSong.get()))return;
         Object token=HostCoverBridge.painterSource(painter);
         if(!(token instanceof Shader shader)||origins.song(token)!=null)return;
+        for(Iterator<WeakReference<Object>> it=attempted.iterator();it.hasNext();){
+            Object previous=it.next().get();if(previous==null)it.remove();else if(previous==token)return;
+        }
         Paint retained=null;
         try{
-            int revision=generation();
-            for(Iterator<Attempt> it=attempted.iterator();it.hasNext();){
-                Attempt attempt=it.next();
-                Object previous=attempt.token().get();
-                if(previous==null||attempt.revision()!=revision)it.remove();
-                else if(previous==token&&CoverOrigins.sameSong(attempt.song(),song))return;
-            }
             long size=(Long)HostMethods.resolve().intrinsicSize().invoke(painter);
             int width=Math.round(Float.intBitsToFloat((int)(size>>>32)));
             int height=Math.round(Float.intBitsToFloat((int)size));
@@ -43,9 +37,8 @@ public final class NativeCoverBootstrap implements AutoCloseable {
             // Paint takes its own native reference; disposing a transition painter
             // cannot close the shader being sampled by the background worker.
             retained=new Paint();retained.setShader(shader);
-            Job job=new Job(token,song,revision,width,height,retained);
-            worker.execute(job);retained=null;
-            attempted.add(new Attempt(new WeakReference<>(token),song,revision));
+            Job job=new Job(token,song,generation(),width,height,retained);retained=null;
+            attempted.add(new WeakReference<>(token));worker.execute(job);
         }catch(ReflectiveOperationException | RuntimeException ignored){}
         finally{if(retained!=null)retained.close();}
     }
@@ -75,7 +68,6 @@ public final class NativeCoverBootstrap implements AutoCloseable {
                     origins.record(token,song);
                 }
                 log.accept("Existing native cover verified without reload: "+song);
-                redraw.run();
             }catch(ReflectiveOperationException | RuntimeException ignored){ /* Keep native pixels if unverified. */ }
         }
     }
