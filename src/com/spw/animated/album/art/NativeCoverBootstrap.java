@@ -15,11 +15,12 @@ public final class NativeCoverBootstrap implements AutoCloseable {
     private final CoverOrigins origins;
     private final Supplier<String> currentSong;
     private final Consumer<String> log;
+    private final Runnable onVerified;
     private final ArrayList<WeakReference<Object>> attempted=new ArrayList<>();
     private final ExecutorService worker=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"AnimatedCover-existing-cover");t.setDaemon(true);return t;});
     private volatile boolean closed;
-    public NativeCoverBootstrap(CoverOrigins origins,Supplier<String> currentSong,Consumer<String> log){
-        this.origins=origins;this.currentSong=currentSong;this.log=log;
+    public NativeCoverBootstrap(CoverOrigins origins,Supplier<String> currentSong,Consumer<String> log,Runnable onVerified){
+        this.origins=origins;this.currentSong=currentSong;this.log=log;this.onVerified=onVerified;
     }
     public synchronized void offer(Object painter,String song){
         if(closed||song==null||!CoverOrigins.sameSong(song,currentSong.get()))return;
@@ -61,12 +62,13 @@ public final class NativeCoverBootstrap implements AutoCloseable {
                 if(!(decoded instanceof Bitmap bitmap)||!valid())return;
                 try(Shader expected=shader(bitmap);Paint expectedPaint=new Paint()){
                     expectedPaint.setShader(expected);
-                    if(!Arrays.equals(existing,sample(expectedPaint,bitmap.getWidth(),bitmap.getHeight())))return;
+                    if(!matches(existing,expectedPaint,bitmap.getWidth(),bitmap.getHeight(),width,height))return;
                 }
                 synchronized(NativeCoverBootstrap.this){
                     if(!valid())return;
                     origins.record(token,song);
                 }
+                onVerified.run();
                 log.accept("Existing native cover verified without reload: "+song);
             }catch(ReflectiveOperationException | RuntimeException ignored){ /* Keep native pixels if unverified. */ }
         }
@@ -75,11 +77,48 @@ public final class NativeCoverBootstrap implements AutoCloseable {
         return (Shader)HostMethods.resolve().makeShader()
             .invoke(bitmap,FilterTileMode.CLAMP,FilterTileMode.CLAMP,new FilterMipmap(FilterMode.LINEAR,MipmapMode.LINEAR),null);
     }
+    static boolean matches(int[] existing,Paint expected,int sourceWidth,int sourceHeight,int coverWidth,int coverHeight){
+        int[] full=sample(expected,sourceWidth,sourceHeight);
+        if(Arrays.equals(existing,full))return true;
+        if((long)sourceWidth*coverHeight==(long)sourceHeight*coverWidth)return false;
+
+        // Steam can restore a cover at a different crop or decode size than TagParser returns.
+        // Only try the centered crop that matches the host painter's aspect ratio.
+        float aspect=coverWidth/(float)coverHeight;
+        float cropWidth=Math.min(sourceWidth,sourceHeight*aspect);
+        float cropHeight=Math.min(sourceHeight,sourceWidth/aspect);
+        int[] cropped=sample(expected,(sourceWidth-cropWidth)/2f,(sourceHeight-cropHeight)/2f,cropWidth,cropHeight);
+        return similarBlocks(existing,full)||similarBlocks(existing,cropped);
+    }
+
+    private static boolean similarBlocks(int[] a,int[] b){
+        int total=0,large=0;
+        for(int y=0;y<64;y+=8)for(int x=0;x<64;x+=8){
+            int block=0;
+            for(int shift=0;shift<=16;shift+=8){
+                int difference=0;
+                for(int row=y;row<y+8;row++)for(int col=x;col<x+8;col++){
+                    int i=row*64+col;
+                    difference+=((a[i]>>>shift)&255)-((b[i]>>>shift)&255);
+                }
+                block+=Math.abs(difference);
+            }
+            total+=block;
+            if(block>12*64*3&&++large>2)return false;
+        }
+        return total<=3*64*64*3;
+    }
+
     static int[] sample(Paint paint,int width,int height){
+        return sample(paint,0,0,width,height);
+    }
+    static int[] sample(Paint paint,float left,float top,float width,float height){
         try(Bitmap output=new Bitmap()){
             output.allocPixels(ImageInfo.Companion.makeN32Premul(64,64));output.erase(0);
             try(Canvas canvas=new Canvas(output,new SurfaceProps())){
-                canvas.scale(64f/width,64f/height);canvas.drawRect(0,0,width,height,paint);
+                canvas.scale(64f/width,64f/height);
+                canvas.translate(-left,-top);
+                canvas.drawRect(left,top,left+width,top+height,paint);
             }
             int[] pixels=new int[64*64];
             androidx.compose.ui.graphics.SkiaImageAsset_skikoKt.asComposeImageBitmap(output).readPixels(pixels,0,0,64,64,0,64);

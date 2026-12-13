@@ -46,6 +46,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
     private val origins=CoverOrigins()
     private val nativeAspect=java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any,VideoSource>())
     private var bootstrap:NativeCoverBootstrap?=null
+    private var verifiedCoverRevision by mutableIntStateOf(0)
     private val painterBindings=java.util.Collections.synchronizedMap(java.util.IdentityHashMap<Any,Bindings>())
     private inner class Bindings {
         var session:Session?=null
@@ -124,7 +125,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         updatePlaybackSpeed(VideoSpeed.parse(settings?.get("video_speed","1.0")?:"1.0"))
         val artworkCache=OnlineArtwork.cacheDirectory(settings,root)
         online=OnlineArtwork(artworkCache,ffmpeg,java.util.function.Consumer<String>{diagnostic(it)})
-        bootstrap=NativeCoverBootstrap(origins,java.util.function.Supplier<String?>{WorkshopApi.playback.getCurrentMediaItem()?.path},java.util.function.Consumer<String>{diagnostic(it)})
+        bootstrap=NativeCoverBootstrap(origins,java.util.function.Supplier<String?>{WorkshopApi.playback.getCurrentMediaItem()?.path},java.util.function.Consumer<String>{diagnostic(it)},Runnable{verifiedCoverRevision++})
         enabled=true;diagnostic("Starting native image-painter renderer: host owns small/large cover transitions")
         try{
             // Capture the actual decoder request, not a later playback-state snapshot.
@@ -291,6 +292,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
     }
     @Composable private fun NativePaintingContext(session:Session):Modifier {
         val presented=remember{arrayOfNulls<NativeVideo.Frame>(1)}
+        val seenCoverRevision=remember{intArrayOf(0)}
         val reflectionReady by remember(session.fallback){
             derivedStateOf{
                 val picture=session.fallback?.frame?.value?.picture
@@ -311,8 +313,10 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                 // frames here and invalidate only the cover's image layer caches.
                 val videoFrame=session.fallback?.frame?.value
                 val root=coordinates
+                val revision=verifiedCoverRevision
                 if(root!=null&&root.isAttached)registerPainters(root,session)
-                if(videoFrame!=null&&videoFrame!==presented[0]&&root!=null&&root.isAttached){
+                if(root!=null&&root.isAttached&&(seenCoverRevision[0]!=revision||videoFrame!=null&&videoFrame!==presented[0])){
+                    seenCoverRevision[0]=revision
                     if(!session.bindings.frameLogged){session.bindings.frameLogged=true;diagnostic("Root observed live video frame; refreshing image layers")}
                     presented[0]=videoFrame;HostCoverBridge.invalidateImages(root)
                 }

@@ -20,6 +20,17 @@ public class NativeCoverBootstrapTest {
                 paint.setShader(expected);
                 if(Arrays.equals(original,NativeCoverBootstrap.sample(paint,128,128)))throw new AssertionError("Wrong cover accepted");
             }
+            try(Shader expected=NativeCoverBootstrap.shader(same);
+                Shader unrelated=NativeCoverBootstrap.shader(different);
+                Paint paint=new Paint();Paint other=new Paint()){
+                paint.setShader(expected);
+                other.setShader(unrelated);
+                int[] squareCrop=NativeCoverBootstrap.sample(paint,32,0,64,128);
+                if(!NativeCoverBootstrap.matches(squareCrop,paint,128,128,64,128))
+                    throw new AssertionError("Matching portrait crop rejected");
+                if(NativeCoverBootstrap.matches(squareCrop,other,128,128,64,128))
+                    throw new AssertionError("Wrong cover accepted as a crop");
+            }
             if(Arrays.stream(original).distinct().count()<16)throw new AssertionError("Test sample unexpectedly solid");
         }
         System.out.println("PASS: read-only native cover comparison accepts matching pixels, rejects another cover, and retains shader safely after original wrapper closes");
