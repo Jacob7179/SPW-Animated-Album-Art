@@ -91,6 +91,7 @@ public final class NativeVideo implements AutoCloseable {
     }
     private void decode(){
         Process decoder=null;
+        java.nio.file.Path errors=null;
         long lastFrame=0;
         boolean hasPresentedFrame=false;
         boolean first=true;
@@ -98,11 +99,13 @@ public final class NativeVideo implements AutoCloseable {
         try {
             Picture picture=forceSquare?Picture.FULL:null;
             while(running){
+                errors=java.nio.file.Files.createTempFile("spw-decoder-",".log");
+                if(first)log.accept("Starting native FFmpeg: "+ffmpeg+"; video="+video);
                 decoder=new ProcessBuilder(ffmpeg.toString(),"-nostdin","-hide_banner","-loglevel","error",
-                    "-i",video.toString(),"-map","0:v:0","-an","-sn","-dn",
+                    "-filter_threads","1","-i",video.toString(),"-map","0:v:0","-an","-sn","-dn",
                     "-vf","setpts=PTS-STARTPTS,fps="+FPS+","+(forceSquare?CoverVideoAspect.SQUARE:CoverVideoAspect.FIT),
                     "-threads","1","-pix_fmt","bgra","-f","rawvideo","pipe:1")
-                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+                    .redirectError(errors.toFile()).start();
                 process=decoder;
                 if(!running){decoder.destroyForcibly();return;}
                 boolean decoded=false;
@@ -142,14 +145,23 @@ public final class NativeVideo implements AutoCloseable {
                 decoder.waitFor();
                 if(running && decoder.exitValue()!=0)throw new IOException("MP4 decoder exit "+decoder.exitValue());
                 decoder=null;
+                java.nio.file.Files.deleteIfExists(errors);errors=null;
                 // Keep the final frame visible. Check the live pause setting while
                 // waiting on the next opening frame, so disabling it cancels the hold.
                 completedLoop=true;
             }
         }catch(Throwable error){
-            if(running){log.accept("Native video failed: "+error);output.accept(null);}
+            if(running){
+                if(decoder!=null){try{decoder.waitFor(1,TimeUnit.SECONDS);}catch(InterruptedException interrupted){Thread.currentThread().interrupt();}}
+                String detail="";
+                if(errors!=null)try(InputStream input=java.nio.file.Files.newInputStream(errors)){
+                    detail=new String(input.readNBytes(8192),java.nio.charset.StandardCharsets.UTF_8).trim();
+                }catch(IOException ignored){}
+                log.accept("Native video failed: "+error+"; ffmpeg="+ffmpeg+"; video="+video+"; stderr="+detail);output.accept(null);
+            }
         }finally{
             if(decoder!=null)decoder.destroyForcibly();
+            if(errors!=null)try{java.nio.file.Files.deleteIfExists(errors);}catch(IOException ignored){}
         }
     }
     public synchronized void close(){

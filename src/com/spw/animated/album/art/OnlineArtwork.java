@@ -84,7 +84,9 @@ public final class OnlineArtwork implements AutoCloseable {
             log.accept("Online artwork searching: "+album.artist()+" / "+album.album());
             Match found=search.find(album);
             if(!active(token))return;
-            if(found==null||!matches(album,found)) {log.accept("Online artwork no matching square video: "+album.artist()+" / "+album.album());retry=Duration.ofHours(24).toMillis();return;}
+            if(found!=null&&!matches(album,found))log.accept("Online artwork metadata mismatch: returned artist="+found.artist()+"; album="+found.album());
+            if(found!=null&&found.url().isBlank())log.accept("Online artwork response has no square URL");
+            if(found==null||found.url().isBlank()||!matches(album,found)) {log.accept("Online artwork no matching square video: "+album.artist()+" / "+album.album());retry=Duration.ofHours(24).toMillis();return;}
             if(!appleVideoUrl(found.url()))throw new IOException("Unrecognized artwork video host");
             Files.createDirectories(cache);temp=Files.createTempFile(cache,"download-",".mp4");
             log.accept("Online artwork downloading: "+album.artist()+" / "+album.album());
@@ -110,7 +112,8 @@ public final class OnlineArtwork implements AutoCloseable {
     }
     static boolean matches(Album requested,Match found){
         return !normalize(requested.artist()).isEmpty()&&!normalize(requested.album()).isEmpty()
-            &&normalize(requested.artist()).equals(normalize(found.artist()))
+            &&(normalize(requested.artist()).equals(normalize(found.artist()))
+                || (artistAlias(requested.artist())!=null&&normalize(artistAlias(requested.artist())).equals(normalize(found.artist()))))
             &&normalize(requested.album()).equals(normalize(found.album()));
     }
     static boolean appleVideoUrl(String value){
@@ -132,6 +135,22 @@ public final class OnlineArtwork implements AutoCloseable {
         return element instanceof JsonPrimitive p&&p.isString()?p.getContent():"";
     }
     private Match search(Album album) throws Exception {
+        Match result=searchExact(album);
+        if(result!=null&&!result.url().isBlank()&&matches(album,result))return result;
+        String alias=artistAlias(album.artist());
+        if(alias==null)return result;
+        log.accept("Online artwork retry with artist alias: "+alias);
+        Match alternative=searchExact(new Album(alias,album.album()));
+        return alternative!=null?alternative:result;
+    }
+    static String artistAlias(String artist){
+        return switch(normalize(artist)){
+            case "officialhigedandism" -> "Official髭男dism";
+            case "official髭男dism" -> "OFFICIAL HIGE DANDISM";
+            default -> null;
+        };
+    }
+    private Match searchExact(Album album) throws Exception {
         URI uri=URI.create("https://artwork.m8tec.top/api/v1/artwork/search?artist="+
             URLEncoder.encode(album.artist(),StandardCharsets.UTF_8)+"&album="+URLEncoder.encode(album.album(),StandardCharsets.UTF_8));
         HttpURLConnection connection=(HttpURLConnection)uri.toURL().openConnection();
@@ -141,7 +160,7 @@ public final class OnlineArtwork implements AutoCloseable {
         connection.setRequestProperty("User-Agent","SPW-Animated-Album-Art/");
         try{
             int status=connection.getResponseCode();
-            if(status==404)return null;
+            if(status==404){log.accept("Online artwork service HTTP 404: "+album.artist()+" / "+album.album());return null;}
             if(status!=200)throw new IOException("Artwork service HTTP "+status);
             try(InputStream body=connection.getInputStream()){
                 byte[] bytes=body.readNBytes(262145);
