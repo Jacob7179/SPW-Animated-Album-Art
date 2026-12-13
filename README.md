@@ -14,15 +14,9 @@ Includes live cover-coordinate resolution for cover/lyrics switches. Video loops
 
 Bundled FFmpeg licensing is in licenses/. Build with build.ps1 and JDK 25; requires the host archive and cached Kotlin 2.4.20 compiler.
 
-## Version 0.4.7.1: “AMLL into SPW” Plugin Integration, Offline Cache & Video Playback Improvements
+## Version 0.4.7.1: Workshop Cover Startup Fix
 
-- Improved online artwork fetching logic, allowing cached videos to play even when online fetching is disabled.
-- Reorganized plugin settings into dedicated sections for easier navigation.
-- Added direct links to the GitHub repository and author's profile.
-- Added AMLL into SPW animated cover integration.
-- Added support for sharing local and cached animated covers with the AMLL redesigned playback page.
-- Added Force 1:1 video aspect ratio (enabled by default); turn it off to preserve the original aspect ratio.
-- Enhance video reflection handling
+- Fixed an issue where the Workshop version could leave the restored track’s animated cover frozen at startup when the cached static cover used a different aspect ratio.
 
 ## Third-party attribution and licensing
 
