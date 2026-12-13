@@ -72,6 +72,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
             }
         }
     }
+    private val activeCoverDraw=ThreadLocal<Session?>()
     private val reflectionFrames=ThreadLocal<java.util.IdentityHashMap<Any,NativeVideo.Frame>?>()
     private val streams=mutableStateMapOf<VideoSource,Stream>()
     @Synchronized private fun acquire(video:VideoSource):Stream {
@@ -156,13 +157,14 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                 parameterTypes=nativeMethods.painterDraw().parameterTypes.map{it.name}
             ){
                 before{call->
-                    val painter=call.thisObject
-                    val context=painterBindings[painter]?.session
-                    if(enabled&&context!=null&&painter!=null){
+                    if(!enabled)return@before
+                    val painter=call.thisObject?:return@before
+                    val active=activeCoverDraw.get()
+                    val context=painterBindings[painter]?.session?:active
+                    if(context!=null){
                         val binding=context.bindings
                         if(!binding.logged){binding.logged=true;diagnostic("Native cover painter draw intercepted")}
-                        var slot=binding.slots[painter]
-                        if(slot==null)return@before
+                        val slot=binding.slots[painter]?:active?.let{bindPainter(painter,it)}?:return@before
                         slot.seen=System.nanoTime()
                         val source=context.source
                         resolveStream(slot,source)
@@ -306,16 +308,19 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         }
         var coordinates by remember{mutableStateOf<LayoutCoordinates?>(null)}
         return Modifier.onGloballyPositioned{
-            coordinates=it;registerPainters(it,session)
+            coordinates=it
+            if(registerPainters(it,session))HostCoverBridge.invalidateImages(it)
         }.drawWithContent{
+            val previousCover=activeCoverDraw.get()
+            activeCoverDraw.set(session)
             try{
                 // Native graphics layers may cache the initial still. Observe video
                 // frames here and invalidate only the cover's image layer caches.
                 val videoFrame=session.fallback?.frame?.value
                 val root=coordinates
                 val revision=verifiedCoverRevision
-                if(root!=null&&root.isAttached)registerPainters(root,session)
-                if(root!=null&&root.isAttached&&(seenCoverRevision[0]!=revision||videoFrame!=null&&videoFrame!==presented[0])){
+                val newPainter=root!=null&&root.isAttached&&registerPainters(root,session)
+                if(root!=null&&root.isAttached&&(newPainter||seenCoverRevision[0]!=revision||videoFrame!=null&&videoFrame!==presented[0])){
                     seenCoverRevision[0]=revision
                     if(!session.bindings.frameLogged){session.bindings.frameLogged=true;diagnostic("Root observed live video frame; refreshing image layers")}
                     presented[0]=videoFrame;HostCoverBridge.invalidateImages(root)
@@ -346,7 +351,10 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                         finally{canvas.restore()}
                     }else drawContent()
                 }
-            }finally{session.bindings.prune()}
+            }finally{
+                if(previousCover==null)activeCoverDraw.remove() else activeCoverDraw.set(previousCover)
+                session.bindings.prune()
+            }
         }
     }
     private fun usesNativeAspect(painter:Any,slot:Slot?):Boolean =
@@ -419,28 +427,32 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
             diagnostic("Painter source bound: ${slot.song} -> ${ownPath}")
         }
     }
-    private fun registerPainters(root:LayoutCoordinates,session:Session){
+    private fun registerPainters(root:LayoutCoordinates,session:Session):Boolean{
+        var changed=false
         for(painter in HostCoverBridge.painters(root)){
-            // A native painter can move between the small and expanded cover roots.
-            // Transfer its existing slot rather than rebinding it to current playback.
-            val previous=painterBindings[painter]
-            var slot=session.bindings.slots[painter]
-            if(slot==null){
-                slot=previous?.slots?.remove(painter)
-                if(slot==null){
-                    val song=origins.song(HostCoverBridge.painterSource(painter))
-                    // Unknown/ambiguous provenance stays native; never guess current song.
-                    if(song==null){
-                        if(session.source.path!=null)bootstrap?.offer(painter,session.source.song)
-                        continue
-                    }
-                    slot=Slot(song)
-                }
-                session.bindings.slots[painter]=slot
-            }
-            painterBindings[painter]=session.bindings
+            val existing=session.bindings.slots[painter]
+            val slot=existing?:bindPainter(painter,session)?:continue
             slot.seen=System.nanoTime()
+            if(existing==null)changed=true
         }
+        return changed
+    }
+
+    private fun bindPainter(painter:Any,session:Session):Slot?{
+        val binding=session.bindings
+        val previous=painterBindings[painter]
+        // Only reuse a binding for the same painter or a verified image origin.
+        val slot=binding.slots[painter]?:previous?.slots?.remove(painter)?:run{
+            val song=origins.song(HostCoverBridge.painterSource(painter))
+            if(song==null){
+                if(session.source.path!=null)bootstrap?.offer(painter,session.source.song)
+                return null
+            }
+            Slot(song)
+        }
+        binding.slots[painter]=slot
+        painterBindings[painter]=binding
+        return slot
     }
     @Synchronized override fun stop(){
         enabled=false;onlineMonitor?.cancel();onlineMonitor=null;amllCover?.close();amllCover=null;bootstrap?.close();bootstrap=null;online?.close();online=null;handles.reversed().forEach{it.unhook()};handles.clear()
