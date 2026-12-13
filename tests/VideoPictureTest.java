@@ -43,6 +43,8 @@ public class VideoPictureTest {
             }
             if ((bitmap.getColor(1,90) & 255) < 240 || (bitmap.getColor(48,90) & 255) < 240)
                 throw new AssertionError("Native portrait painter included transparent decoder margins");
+            if ((bitmap.getColor(0,0) >>> 24) >= 240 || (bitmap.getColor(25,0) >>> 24) != 255)
+                throw new AssertionError("Native portrait transition must retain rounded corners");
         }
         System.out.println("PASS native portrait painter fills its correctly proportioned host bounds");
     }

@@ -348,9 +348,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
             if(bounds!=null){
                 val transform=Matrix()
                 root.transformFrom(image,transform)
-                val mask=androidx.compose.ui.graphics.Path().apply{
-                    val radius=CornerRadius(minOf(bounds.width,bounds.height)*.035f)
-                    addRoundRect(RoundRect(bounds,radius))
+                val mask=roundedVideoOutline(bounds).apply{
                     // Preserve native reflection pixels below the image on the same centerline.
                     if(!hideReflection)addRect(Rect(bounds.left,height,bounds.right,height*2f))
                     transform(transform)
@@ -462,14 +460,28 @@ internal fun coverEffectBounds(picture:NativeVideo.Picture,width:Float,height:Fl
 
 internal fun DrawScope.drawVideoPicture(frame:NativeVideo.Frame,nativeLayout:Boolean,alpha:Float,colorFilter:ColorFilter?){
     val picture=frame.picture
-    if(nativeLayout&&picture!=null&&picture!=NativeVideo.Picture.FULL){
-        val bounds=pictureDestination(picture,size.width,size.height)?:return
-        drawImage(frame.bitmap,srcOffset=IntOffset(picture.left(),picture.top()),
-            srcSize=IntSize(picture.width(),picture.height()),
-            dstOffset=IntOffset(bounds.left.roundToInt(),bounds.top.roundToInt()),
-            dstSize=IntSize(bounds.width.roundToInt(),bounds.height.roundToInt()),
-            alpha=alpha,colorFilter=colorFilter,filterQuality=FilterQuality.High)
-    }else drawNativeVideoFrame(frame.bitmap,alpha,colorFilter)
+    if(picture==null||picture==NativeVideo.Picture.FULL){
+        drawNativeVideoFrame(frame.bitmap,alpha,colorFilter)
+        return
+    }
+    val bounds=coverEffectBounds(picture,size.width,size.height,nativeLayout)?:return
+    val canvas=drawContext.canvas
+    canvas.save()
+    try{
+        canvas.clipPath(roundedVideoOutline(bounds))
+        if(nativeLayout){
+            drawImage(frame.bitmap,srcOffset=IntOffset(picture.left(),picture.top()),
+                srcSize=IntSize(picture.width(),picture.height()),
+                dstOffset=IntOffset(bounds.left.roundToInt(),bounds.top.roundToInt()),
+                dstSize=IntSize(bounds.width.roundToInt(),bounds.height.roundToInt()),
+                alpha=alpha,colorFilter=colorFilter,filterQuality=FilterQuality.High)
+        }else drawNativeVideoFrame(frame.bitmap,alpha,colorFilter)
+    }finally{canvas.restore()}
+}
+
+private fun roundedVideoOutline(bounds:Rect)=androidx.compose.ui.graphics.Path().apply{
+    val radius=CornerRadius(minOf(bounds.width,bounds.height)*.035f)
+    addRoundRect(RoundRect(bounds,radius))
 }
 
 /** Native cover layers own clipping and corner shape; only replace the pixels. */
