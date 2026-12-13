@@ -109,6 +109,23 @@ public final class NativeCoverBootstrap implements AutoCloseable {
         return total<=3*64*64*3;
     }
 
+    static int[] handoffSample(Object painter) throws ReflectiveOperationException {
+        if(!(HostCoverBridge.painterSource(painter) instanceof Shader shader))return null;
+        long size=(Long)HostMethods.resolve().intrinsicSize().invoke(painter);
+        int width=Math.round(Float.intBitsToFloat((int)(size>>>32)));
+        int height=Math.round(Float.intBitsToFloat((int)size));
+        if(width<=0||height<=0)return null;
+        try(Paint paint=new Paint()){
+            paint.setShader(shader);
+            int[] pixels=sample(paint,width,height);
+            return Arrays.stream(pixels).distinct().limit(16).count()==16?pixels:null;
+        }
+    }
+
+    static boolean sameHandoffArtwork(int[] expected,int[] candidate){
+        return expected!=null&&candidate!=null&&similarBlocks(expected,candidate);
+    }
+
     static int[] sample(Paint paint,int width,int height){
         return sample(paint,0,0,width,height);
     }

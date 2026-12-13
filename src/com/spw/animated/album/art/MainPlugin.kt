@@ -72,6 +72,9 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
             }
         }
     }
+    private data class CoverHandoff(val song:String,val video:VideoSource,val generation:Int,val artwork:IntArray)
+    private var coverHandoff:CoverHandoff?=null
+    private val handoffAttempts=java.util.WeakHashMap<Any,CoverHandoff>()
     private val activeCoverDraw=ThreadLocal<Session?>()
     private val reflectionFrames=ThreadLocal<java.util.IdentityHashMap<Any,NativeVideo.Frame>?>()
     private val streams=mutableStateMapOf<VideoSource,Stream>()
@@ -171,7 +174,11 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
                         // Never borrow another song's frame while this decoder warms up.
                         val frame=reflectionFrames.get()?.get(painter)?:slot.stream?.frame?.value
                         if(frame!=null){
-                            if(!slot.videoDrawn){slot.videoDrawn=true;diagnostic("Video frame drawn inside native painter: ${slot.song}")}
+                            if(!slot.videoDrawn){
+                                slot.videoDrawn=true
+                                rememberHandoff(painter,slot,source)
+                                diagnostic("Video frame drawn inside native painter: ${slot.song}")
+                            }
                             (call.args[0] as DrawScope).drawVideoPicture(frame,usesNativeAspect(painter,slot),
                             call.args[2] as Float,call.args[3] as ColorFilter?)
                             slot.stream?.decoder?.presented()
@@ -438,12 +445,35 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
         return changed
     }
 
+    private fun rememberHandoff(painter:Any,slot:Slot,source:Source){
+        val video=slot.video?:return
+        if(!CoverOrigins.sameSong(slot.song,source.song)||!CoverOrigins.sameSong(slot.song,origins.song(HostCoverBridge.painterSource(painter))))return
+        val generation=runCatching{HostMethods.artworkGeneration()}.getOrNull()?:return
+        val previous=coverHandoff
+        if(previous?.generation==generation&&previous.video==video&&CoverOrigins.sameSong(previous.song,slot.song))return
+        val artwork=runCatching{NativeCoverBootstrap.handoffSample(painter)}.getOrNull()?:return
+        coverHandoff=CoverHandoff(slot.song,video,generation,artwork)
+        handoffAttempts.clear()
+    }
+
+    private fun handoffSong(painter:Any,source:Source):String?{
+        val handoff=coverHandoff?:return null
+        val path=source.path?:return null
+        if(handoff.video!=VideoSource(path,source.forceSquare)||!CoverOrigins.sameSong(handoff.song,source.song))return null
+        if(handoffAttempts.put(painter,handoff)===handoff)return null
+        val current=WorkshopApi.playback.getCurrentMediaItem()?.path
+        if(!CoverOrigins.sameSong(handoff.song,current)||runCatching{HostMethods.artworkGeneration()}.getOrNull()!=handoff.generation)return null
+        if(streams[handoff.video]?.frame?.value==null)return null
+        val artwork=runCatching{NativeCoverBootstrap.handoffSample(painter)}.getOrNull()
+        return handoff.song.takeIf{NativeCoverBootstrap.sameHandoffArtwork(handoff.artwork,artwork)}
+    }
+
     private fun bindPainter(painter:Any,session:Session):Slot?{
         val binding=session.bindings
         val previous=painterBindings[painter]
         // Only reuse a binding for the same painter or a verified image origin.
         val slot=binding.slots[painter]?:previous?.slots?.remove(painter)?:run{
-            val song=origins.song(HostCoverBridge.painterSource(painter))
+            val song=origins.song(HostCoverBridge.painterSource(painter))?:handoffSong(painter,session.source)
             if(song==null){
                 if(session.source.path!=null)bootstrap?.offer(painter,session.source.song)
                 return null
@@ -456,7 +486,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
     }
     @Synchronized override fun stop(){
         enabled=false;onlineMonitor?.cancel();onlineMonitor=null;amllCover?.close();amllCover=null;bootstrap?.close();bootstrap=null;online?.close();online=null;handles.reversed().forEach{it.unhook()};handles.clear()
-        streams.values.forEach{it.decoder.close()};streams.clear();painterBindings.clear();nativeAspect.clear();origins.clear();settings=null
+        streams.values.forEach{it.decoder.close()};streams.clear();painterBindings.clear();coverHandoff=null;handoffAttempts.clear();nativeAspect.clear();origins.clear();settings=null
     }
 }
 

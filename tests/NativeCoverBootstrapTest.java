@@ -14,11 +14,11 @@ public class NativeCoverBootstrapTest {
             int[] original=NativeCoverBootstrap.sample(retained,128,128);
             try(Shader expected=NativeCoverBootstrap.shader(same);Paint paint=new Paint()){
                 paint.setShader(expected);
-                if(!Arrays.equals(original,NativeCoverBootstrap.sample(paint,128,128)))throw new AssertionError("Matching cover rejected");
+                if(!NativeCoverBootstrap.sameHandoffArtwork(original,NativeCoverBootstrap.sample(paint,128,128)))throw new AssertionError("Matching cover rejected");
             }
             try(Shader expected=NativeCoverBootstrap.shader(different);Paint paint=new Paint()){
                 paint.setShader(expected);
-                if(Arrays.equals(original,NativeCoverBootstrap.sample(paint,128,128)))throw new AssertionError("Wrong cover accepted");
+                if(NativeCoverBootstrap.sameHandoffArtwork(original,NativeCoverBootstrap.sample(paint,128,128)))throw new AssertionError("Wrong cover accepted");
             }
             try(Shader expected=NativeCoverBootstrap.shader(same);
                 Shader unrelated=NativeCoverBootstrap.shader(different);
