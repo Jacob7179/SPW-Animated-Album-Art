@@ -15,11 +15,12 @@ import java.util.regex.Pattern;
 final class CoverVideoAspect {
     static final String SETTING = "force_square_video";
     private static final int SIZE = 512;
-    static final String SQUARE = "scale=" + SIZE + ":" + SIZE
-        + ":force_original_aspect_ratio=increase:reset_sar=1:flags=lanczos,crop=" + SIZE + ":" + SIZE;
-    static final String FIT = "scale=" + SIZE + ":" + SIZE
-        + ":force_original_aspect_ratio=decrease:reset_sar=1:flags=lanczos,format=bgra,pad="
-        + SIZE + ":" + SIZE + ":(ow-iw)/2:(oh-ih)/2:color=black@0";
+    // Compute dimensions using display aspect ratio, including anamorphic input.
+    // reset_sar is unavailable on FFmpeg 7.1 and earlier builds.
+    static final String SQUARE = "scale=w='max(512,ceil(512*dar/2)*2)':h='max(512,ceil(512/dar/2)*2)'"
+        + ":flags=lanczos,setsar=1,crop=512:512";
+    static final String FIT = "scale=w='max(2,min(512,trunc(512*dar/2)*2))':h='max(2,min(512,trunc(512/dar/2)*2))'"
+        + ":flags=lanczos,setsar=1,format=bgra,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0";
     private static final Pattern FRAME = Pattern.compile("sar:(\\d+)/(\\d+)\\s+s:(\\d+)x(\\d+)");
 
     record Source(Path path, long bytes, java.nio.file.attribute.FileTime modified) {

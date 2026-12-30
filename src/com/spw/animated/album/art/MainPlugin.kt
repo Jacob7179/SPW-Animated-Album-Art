@@ -186,6 +186,15 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
             }
             runCatching{
                 val target=HostCoverTarget.resolvePicture(javaClass.classLoader,coverTarget)
+                target.layer()?.let { layer ->
+                    // The disposable effect records the inner painter into this exact layer.
+                    val record=layer.recordLayer()
+                    HostCoverBridge.layerField=layer.field()
+                    handles+=WorkshopApi.hookRegistrar.hookMethod(record.declaringClass.name,record.name,record.parameterTypes.map{it.name}){
+                        before{call->if(enabled)HostCoverBridge.linkLayer(call.args[0],call.args[1])}
+                    }
+                    diagnostic("Playback cover layer bridge registered")
+                }
                 handles+=WorkshopApi.hookRegistrar.hookMethod(target.intrinsic().declaringClass.name,target.intrinsic().name,emptyList()){
                     before{call->
                         if(!enabled)return@before
@@ -432,7 +441,7 @@ class MainPlugin(context:PluginContext):SpwPlugin(context){
     }
     @Synchronized override fun stop(){
         enabled=false;onlineMonitor?.cancel();onlineMonitor=null;amllCover?.close();amllCover=null;bootstrap?.close();bootstrap=null;online?.close();online=null;handles.reversed().forEach{it.unhook()};handles.clear()
-        streams.values.forEach{it.decoder.close()};streams.clear();painterBindings.clear();coverHandoff=null;handoffAttempts.clear();nativeAspect.clear();origins.clear();settings=null
+        streams.values.forEach{it.decoder.close()};streams.clear();painterBindings.clear();coverHandoff=null;handoffAttempts.clear();nativeAspect.clear();origins.clear();HostCoverBridge.clearLayers();settings=null
     }
 }
 

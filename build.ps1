@@ -5,7 +5,7 @@ $ErrorActionPreference='Stop'
 $hostArchive=Join-Path $SaltPlayerApp 'ffmpeg-x64.dll'
 $compiler=(Get-ChildItem "$KotlinCache/org.jetbrains.kotlin/kotlin-compiler-embeddable/2.4.20" -Recurse -Filter '*.jar' | Select-Object -First 1).FullName
 $compose=(Get-ChildItem "$KotlinCache/org.jetbrains.kotlin/kotlin-compose-compiler-plugin-embeddable/2.4.20" -Recurse -Filter '*.jar' | Select-Object -First 1).FullName
-$annotations=(Get-ChildItem "$KotlinCache/org.jetbrains/annotations" -Recurse -Filter '*.jar' | Select-Object -First 1).FullName
+$annotations=(Get-ChildItem "$KotlinCache/org.jetbrains/annotations" -Recurse -Filter '*.jar' | Where-Object Name -NotMatch '-(sources|javadoc)\.jar$' | Select-Object -First 1).FullName
 $runtime=(Get-ChildItem "$KotlinCache/androidx.compose.runtime/runtime-desktop/1.12.0" -Recurse -Filter '*.jar' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
 if (!$runtime) { throw 'Compose runtime-desktop 1.12.0 must be in KotlinCache. Run gradlew.bat compileKotlin once to resolve it.' }
 if (!$compiler -or !$compose -or !$annotations) { throw 'Kotlin 2.4.20 compiler, Compose compiler, and JetBrains annotations must be available in KotlinCache.' }
@@ -21,7 +21,7 @@ $manifest=@'
 Manifest-Version: 1.0
 Plugin-Class: com.spw.animated.album.art.MainPlugin
 Plugin-Id: com.spw.animated.album.art
-Plugin-Version: 0.4.7.1
+Plugin-Version: 0.4.7.2
 Plugin-Provider: Jacob
 Plugin-Name: Animated Cover Video
 Plugin-Description: Native cover-canvas MP4 replacement
@@ -38,7 +38,7 @@ Copy-Item "$PSScriptRoot/LICENSE" "$stage/LICENSE"
 Copy-Item "$PSScriptRoot/README.md" "$stage/README.md"
 Copy-Item "$PSScriptRoot/src/main/resources/*" $classes
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$package=Join-Path $PSScriptRoot 'AnimatedCover-0.4.7.1.spmod'
+$package=Join-Path $PSScriptRoot 'AnimatedCover-0.4.7.2.spmod'
 if(Test-Path -LiteralPath $package){Remove-Item -LiteralPath $package}
 [IO.Compression.ZipFile]::CreateFromDirectory($stage,$package,[IO.Compression.CompressionLevel]::Optimal,$false)
 Write-Host "Built: $package"

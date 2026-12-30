@@ -84,7 +84,9 @@ public final class OnlineArtwork implements AutoCloseable {
             log.accept("Online artwork searching: "+album.artist()+" / "+album.album());
             Match found=search.find(album);
             if(!active(token))return;
-            if(found==null||!matches(album,found)) {log.accept("Online artwork no matching square video: "+album.artist()+" / "+album.album());retry=Duration.ofHours(24).toMillis();return;}
+            if(found!=null&&!matches(album,found))log.accept("Online artwork metadata mismatch: returned artist="+found.artist()+"; album="+found.album());
+            if(found!=null&&found.url().isBlank())log.accept("Online artwork response has no square URL");
+            if(found==null||found.url().isBlank()||!matches(album,found)) {log.accept("Online artwork no matching square video: "+album.artist()+" / "+album.album());retry=Duration.ofHours(24).toMillis();return;}
             if(!appleVideoUrl(found.url()))throw new IOException("Unrecognized artwork video host");
             Files.createDirectories(cache);temp=Files.createTempFile(cache,"download-",".mp4");
             log.accept("Online artwork downloading: "+album.artist()+" / "+album.album());
@@ -110,7 +112,8 @@ public final class OnlineArtwork implements AutoCloseable {
     }
     static boolean matches(Album requested,Match found){
         return !normalize(requested.artist()).isEmpty()&&!normalize(requested.album()).isEmpty()
-            &&normalize(requested.artist()).equals(normalize(found.artist()))
+            &&(normalize(requested.artist()).equals(normalize(found.artist()))
+                || (artistAlias(requested.artist())!=null&&normalize(artistAlias(requested.artist())).equals(normalize(found.artist()))))
             &&normalize(requested.album()).equals(normalize(found.album()));
     }
     static boolean appleVideoUrl(String value){
@@ -132,6 +135,22 @@ public final class OnlineArtwork implements AutoCloseable {
         return element instanceof JsonPrimitive p&&p.isString()?p.getContent():"";
     }
     private Match search(Album album) throws Exception {
+        Match result=searchExact(album);
+        if(result!=null&&!result.url().isBlank()&&matches(album,result))return result;
+        String alias=artistAlias(album.artist());
+        if(alias==null)return result;
+        log.accept("Online artwork retry with artist alias: "+alias);
+        Match alternative=searchExact(new Album(alias,album.album()));
+        return alternative!=null?alternative:result;
+    }
+    static String artistAlias(String artist){
+        return switch(normalize(artist)){
+            case "officialhigedandism" -> "Official髭男dism";
+            case "official髭男dism" -> "OFFICIAL HIGE DANDISM";
+            default -> null;
+        };
+    }
+    private Match searchExact(Album album) throws Exception {
         URI uri=URI.create("https://artwork.m8tec.top/api/v1/artwork/search?artist="+
             URLEncoder.encode(album.artist(),StandardCharsets.UTF_8)+"&album="+URLEncoder.encode(album.album(),StandardCharsets.UTF_8));
         HttpURLConnection connection=(HttpURLConnection)uri.toURL().openConnection();
@@ -141,7 +160,7 @@ public final class OnlineArtwork implements AutoCloseable {
         connection.setRequestProperty("User-Agent","SPW-Animated-Album-Art/");
         try{
             int status=connection.getResponseCode();
-            if(status==404)return null;
+            if(status==404){log.accept("Online artwork service HTTP 404: "+album.artist()+" / "+album.album());return null;}
             if(status!=200)throw new IOException("Artwork service HTTP "+status);
             try(InputStream body=connection.getInputStream()){
                 byte[] bytes=body.readNBytes(262145);
@@ -203,34 +222,78 @@ public final class OnlineArtwork implements AutoCloseable {
             }
         }finally{connection.disconnect();}
     }
-    private String downloadSource(String url)throws Exception{
-        if(!URI.create(url).getPath().endsWith(".m3u8"))return url;
+    private record DownloadSource(String url,String playlist) {}
+    private DownloadSource downloadSource(String url)throws Exception{
+        if(!URI.create(url).getPath().toLowerCase(Locale.ROOT).endsWith(".m3u8"))return new DownloadSource(url,null);
         String text=playlist(url),selected=variant(text,url);
         if(selected!=null){url=selected;text=playlist(url);}
         String direct=singleFile(text,url);
-        if(direct!=null){log.accept("Online artwork: downloading complete single-file MP4");return direct;}
-        return url;
+        if(direct!=null){log.accept("Online artwork: downloading complete single-file MP4");return new DownloadSource(direct,url);}
+        return new DownloadSource(url,null);
     }
+    private boolean linux(){return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux");}
     private void download(String url,Path output) throws Exception {
-        url=downloadSource(url);
+        DownloadSource source=downloadSource(url);
+        if(linux()&&source.playlist()!=null){
+            log.accept("Online artwork: Linux prefers Java HTTPS direct MP4 download");
+        }
+        downloadVideo(source.url(),output);
+        validateVideo(output);
+        if(linux())requireSeekableMp4(output);
+    }
+    // Reject fragmented output even when FFmpeg exits successfully.
+    static void requireSeekableMp4(Path file)throws IOException{
+        boolean moov=false,mdat=false;
+        try(RandomAccessFile in=new RandomAccessFile(file.toFile(),"r")){
+            long end=in.length();
+            while(in.getFilePointer()<end){
+                long start=in.getFilePointer();
+                if(end-start<8)throw new IOException("Truncated MP4 box");
+                long size=Integer.toUnsignedLong(in.readInt());
+                int type=in.readInt();long header=8;
+                if(size==1){if(end-start<16)throw new IOException("Truncated extended MP4 box");size=in.readLong();header=16;}
+                else if(size==0)size=end-start;
+                if(size<header||size>end-start)throw new IOException("Invalid MP4 box size");
+                if(type==0x6d6f6f66)throw new IOException("Fragmented MP4 is not accepted in Linux cache");
+                if(type==0x6d6f6f76)moov=true;
+                if(type==0x6d646174)mdat=true;
+                in.seek(start+size);
+            }
+        }
+        if(!moov||!mdat)throw new IOException("MP4 missing movie index or media data");
+    }
+    private void downloadVideo(String url,Path output)throws Exception{
         if(URI.create(url).getPath().toLowerCase(Locale.ROOT).endsWith(".mp4")){
             log.accept("Online artwork: Java HTTPS MP4 download (no FFmpeg TLS dependency)");
             Path original=Files.createTempFile(cache,"original-",".mp4"),rebased=null;
             try{
                 downloadMp4(url,original);
-                Path remuxSource=original;
-                rebased=Files.createTempFile(cache,"rebased-",".mp4");
-                if(FragmentedMp4.rebase(original,rebased)){
-                    remuxSource=rebased;
-                    log.accept("Online artwork: fragment timestamps rebased in Java; rebuilding seekable MP4 index");
-                }
-                try{
-                    normalizeMp4(remuxSource,output);
-                    verifyTimeline(remuxSource,output);
-                    log.accept("Online artwork: seekable MP4 index rebuilt; packet timing preserved");
-                }catch(IOException incompatibleRemux){
-                    log.accept("Online artwork: keeping source for playback timestamp rebasing; external seeking may be limited: "+incompatibleRemux.getMessage());
-                    Files.copy(remuxSource,output,StandardCopyOption.REPLACE_EXISTING);
+                if(linux()){
+                    validateVideo(original);
+                    run(linuxNormalizeCommand(ffmpeg,original,output),90);
+                    try{
+                        verifyTimeline(original,output);
+                    }catch(IOException difference){
+                        log.accept("Online artwork warning: "+difference.getMessage()+"; checking decoded video instead");
+                    }
+                    validateVideo(output);
+                    requireSeekableMp4(output);
+                    log.accept("Online artwork: Linux regular MP4 index rebuilt and decoded successfully");
+                }else{
+                    Path remuxSource=original;
+                    rebased=Files.createTempFile(cache,"rebased-",".mp4");
+                    if(FragmentedMp4.rebase(original,rebased)){
+                        remuxSource=rebased;
+                        log.accept("Online artwork: fragment timestamps rebased in Java; rebuilding seekable MP4 index");
+                    }
+                    try{
+                        normalizeMp4(remuxSource,output);
+                        verifyTimeline(remuxSource,output);
+                        log.accept("Online artwork: seekable MP4 index rebuilt; packet timing preserved");
+                    }catch(IOException incompatibleRemux){
+                        log.accept("Online artwork: keeping source for playback timestamp rebasing; external seeking may be limited: "+incompatibleRemux.getMessage());
+                        Files.copy(remuxSource,output,StandardCopyOption.REPLACE_EXISTING);
+                    }
                 }
             }finally{Files.deleteIfExists(original);if(rebased!=null)Files.deleteIfExists(rebased);}
         }else{
@@ -240,10 +303,29 @@ public final class OnlineArtwork implements AutoCloseable {
                 "-map","0:v:0","-an","-sn","-dn","-t","120","-fs","104857600",
                 "-c:v","copy","-movflags","+faststart",output.toString()),90);
         }
-        // Use rawvideo explicitly: stripped Linux builds may lack null's default encoder.
-        log.accept("Online artwork: validating complete video");
-        run(List.of(ffmpeg.toString(),"-nostdin","-hide_banner","-loglevel","error","-xerror",
-            "-i",output.toString(),"-map","0:v:0","-an","-sn","-dn","-vf","setpts=PTS-STARTPTS,fps=30","-c:v","rawvideo","-threads","1","-f","null","-"),90);
+    }
+    static List<String> validationCommand(Path ffmpeg,Path video,boolean detectFreeze){
+        List<String> command=new ArrayList<>(List.of(ffmpeg.toString(),"-nostdin","-hide_banner","-loglevel",detectFreeze?"info":"error","-nostats","-xerror",
+            "-i",video.toString(),"-map","0:v:0","-an","-sn","-dn"));
+        if(detectFreeze)command.addAll(List.of("-vf","setpts=PTS-STARTPTS,freezedetect=n=-50dB:d=2"));
+        command.addAll(List.of("-vsync","0","-c:v","rawvideo","-threads","1","-f","null","-"));
+        return command;
+    }
+    static boolean frozenThroughout(String report){
+        // A sustained near-static clip starting at the beginning is suspicious;
+        // short intentional pauses or freezes later in the animation are not rejected.
+        var events=java.util.regex.Pattern.compile("lavfi\\.freezedetect\\.freeze_(start|end):\\s*([-+0-9.eE]+)").matcher(report);
+        Double start=null;boolean resumed=false;
+        while(events.find()){
+            if(events.group(1).equals("start")){if(start==null)start=Double.parseDouble(events.group(2));}
+            else resumed=true;
+        }
+        return start!=null&&start<=0.5&&!resumed;
+    }
+    private void validateVideo(Path video)throws Exception{
+        log.accept("Online artwork: validating original frame timing; "+video.getFileName());
+        String report=run(validationCommand(ffmpeg,video,linux()),90);
+        if(linux()&&frozenThroughout(report))log.accept("Online artwork warning: video is nearly static throughout; retaining decodable artwork");
     }
     // Stream-copying with FFmpeg's default timestamp rebasing also rewrites the duration.
     // Apple fMP4s can contain a 10-second clip with timestamps running from 10 to 20.
@@ -251,6 +333,11 @@ public final class OnlineArtwork implements AutoCloseable {
     // on recoverable demux warnings. The full decoded output is still validated strictly.
     private void normalizeMp4(Path original,Path output)throws Exception{
         run(normalizeCommand(ffmpeg,original,output),90);
+    }
+    static List<String> linuxNormalizeCommand(Path ffmpeg,Path original,Path output){
+        return List.of(ffmpeg.toString(),"-nostdin","-hide_banner","-loglevel","warning","-y",
+            "-i",original.toString(),"-map","0:v:0","-an","-sn","-dn",
+            "-c:v","copy","-movflags","+faststart",output.toString());
     }
     static List<String> normalizeCommand(Path ffmpeg,Path original,Path output){
         return List.of(ffmpeg.toString(),"-nostdin","-hide_banner","-loglevel","warning","-y",
@@ -327,7 +414,7 @@ public final class OnlineArtwork implements AutoCloseable {
         if(total<=32||(expected>=0&&total!=expected))throw new IOException("Incomplete artwork MP4: received "+total+", expected "+expected);
         return total;
     }
-    private void run(List<String> command,int seconds)throws Exception{
+    private String run(List<String> command,int seconds)throws Exception{
         if(!enabled||closed||Thread.currentThread().isInterrupted())throw new InterruptedException();
         Path errors=Files.createTempFile(cache,"ffmpeg-",".log");
         Process p;
@@ -342,6 +429,8 @@ public final class OnlineArtwork implements AutoCloseable {
                 try(InputStream input=Files.newInputStream(errors)){detail=new String(input.readNBytes(4096),StandardCharsets.UTF_8);}
                 throw new IOException("FFmpeg exit "+p.exitValue()+": "+detail);
             }
+            if(Files.size(errors)>4194304)throw new IOException("FFmpeg validation log too large");
+            return Files.readString(errors,StandardCharsets.UTF_8);
         }finally{p.destroyForcibly();if(process==p)process=null;try{Files.deleteIfExists(errors);}catch(IOException ignored){}}
     }
     public synchronized void close(){
