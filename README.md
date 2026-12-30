@@ -14,9 +14,13 @@ Includes live cover-coordinate resolution for cover/lyrics switches. Video loops
 
 Bundled FFmpeg licensing is in licenses/. Build with build.ps1 and JDK 25; requires the host archive and cached Kotlin 2.4.20 compiler.
 
-## 0.4.7.2 Salt Player 1.21.0 compatibility
+## 0.4.7.2 Salt Player 1.21.0 compatibility and Linux playback fixes
 
 - Fixed an issue on the Steam version of Salt Player 1.21.0 where the cover stayed static even after the video started decoding. The plugin now tracks the original artwork through the player's cached graphics layer.
+- On Linux, the plugin checks that FFmpeg can start before selecting it. Video scaling now works with FFmpeg 7.1 and earlier and preserves the display aspect ratio of videos with non-square pixels.
+- When a direct MP4 link is available, Linux clients prefer downloading the complete file over HTTPS using Java.
+- On Linux, the plugin rebuilds the MP4 index for fragmented downloads and checks that cached videos support seeking for smoother looping.
+- Added decode checks and more detailed FFmpeg error logs. On Linux, the plugin logs a warning if a video stays nearly still throughout playback but keeps it if it decodes successfully.
 
 ## Third-party attribution and licensing
 
