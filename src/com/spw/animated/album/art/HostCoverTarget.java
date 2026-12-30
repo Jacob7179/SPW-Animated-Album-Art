@@ -30,7 +30,10 @@ public final class HostCoverTarget {
     }
     private static final String PICTURE_TRACE="com.xuncorp.voxzen.ui.player.SquareCover (FullScreenCover.kt:";
     private static final String PAINTER="androidx/compose/ui/graphics/painter/Painter";
-    public record PictureTarget(Method intrinsic,Method cover) {
+    private static final String PLAYBACK="com.xuncorp.voxzen.ui.player.rememberPlaybackCoverPainter (PlaybackCoverPainter.kt:";
+    private static final String FACTORY="(Lorg/jetbrains/skia/Bitmap;Landroidx/compose/runtime/Composer;)L"+PAINTER+";";
+    public record LayerTarget(Method inner,Method recordLayer,Class<?> wrapper,java.lang.reflect.Field field) {}
+    public record PictureTarget(Method intrinsic,Method cover,LayerTarget layer) {
         private static final StackWalker STACK=StackWalker.getInstance();
         public boolean inCover(){
             return STACK.walk(frames->frames.anyMatch(frame->frame.getClassName().equals(cover.getDeclaringClass().getName())
@@ -69,12 +72,32 @@ public final class HostCoverTarget {
                 &&method.methodType().stringValue().equals("()J"))).toList();
         if(nativePainters.size()!=1)throw new IOException("Native cover painter aspect getter is ambiguous");
         Class<?> nativePainter=Class.forName(nativePainters.getFirst().thisClass().asInternalName().replace('/','.'),false,loader);
-        return new PictureTarget(nativePainter.getDeclaredMethod(getter.getName()),cover);
+        // 1.21 records the mipmap painter once into a GraphicsLayer. Follow the
+        // factory call and allocation instead of relying on obfuscated class names.
+        LayerTarget layer=null;
+        for(var model:models)for(var method:model.methods()){
+            if(!method.methodType().stringValue().equals(FACTORY)||!hasTrace(method,PLAYBACK))continue;
+            var code=method.code().orElseThrow();
+            var calls=code.elementStream().filter(InvokeInstruction.class::isInstance).map(InvokeInstruction.class::cast)
+                .filter(i->i.opcode()==Opcode.INVOKESTATIC&&i.type().stringValue().equals(FACTORY)).toList();
+            var types=code.elementStream().filter(NewObjectInstruction.class::isInstance).map(NewObjectInstruction.class::cast).toList();
+            if(layer!=null||calls.size()!=1||types.size()!=1)throw new IOException("Ambiguous playback painter");
+            var call=calls.getFirst();
+            Class<?> wrapper=Class.forName(types.getFirst().className().asInternalName().replace('/','.'),false,loader).asSubclass(painter);
+            var args=new Class<?>[]{org.jetbrains.skia.Bitmap.class,androidx.compose.runtime.Composer.class};
+            var inner=Class.forName(call.owner().asInternalName().replace('/','.'),false,loader).getDeclaredMethod(call.name().stringValue(),args);
+            var outer=Class.forName(model.thisClass().asInternalName().replace('/','.'),false,loader).getDeclaredMethod(method.methodName().stringValue(),args);
+            var graphics=androidx.compose.ui.graphics.layer.GraphicsLayer.class;
+            var record=HostMethods.method(outer.getDeclaringClass(),androidx.compose.runtime.DisposableEffectResult.class,true,
+                graphics,painter,androidx.compose.runtime.DisposableEffectScope.class);
+            layer=new LayerTarget(inner,record,wrapper,HostMethods.instanceField(wrapper,graphics));
+        }
+        return new PictureTarget((layer==null?nativePainter:layer.wrapper()).getDeclaredMethod(getter.getName()),cover,layer);
     }
 
     private static void addPictureModel(List<ClassModel> models,byte[] bytes){
         String ascii=new String(bytes,StandardCharsets.ISO_8859_1);
-        if(ascii.contains(PICTURE_TRACE)||(ascii.contains(PAINTER)&&ascii.contains("Lorg/jetbrains/skia/Shader;")
+        if(ascii.contains(PLAYBACK)||ascii.contains(PICTURE_TRACE)||(ascii.contains(PAINTER)&&ascii.contains("Lorg/jetbrains/skia/Shader;")
                 &&ascii.contains("getIntrinsicSize")))models.add(ClassFile.of().parse(bytes));
     }
 

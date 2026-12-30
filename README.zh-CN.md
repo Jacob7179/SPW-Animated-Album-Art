@@ -6,7 +6,7 @@
 
 <p align="center"><a href="README.md">English</a> | 简体中文</p>
 
-适用于 Salt Player Windows/Linux 版本的模组。将 `square_animated_artwork.mp4` 放在歌曲文件旁边，然后导入 `plugin-com.spw.animated.album.art-0.4.7.1.spmod`。
+适用于 Salt Player Windows/Linux 版本的模组。将 `square_animated_artwork.mp4` 放在歌曲文件旁边，然后导入 `plugin-com.spw.animated.album.art-0.4.7.2.spmod`。
 
 视频会在原生封面画布中替换静态封面的像素。亮度滤镜及其设置选项已移除，解码后的视频源颜色将直接显示。已有的 `dim_video` 设置将被忽略。
 
@@ -14,12 +14,10 @@
 
 随附 FFmpeg 的许可信息位于 `licenses/`。可使用 `build.ps1` 和 JDK 25 构建；构建还需要宿主程序归档文件以及已缓存的 Kotlin 2.4.20 编译器。
 
-## 版本 0.4.7.1：修复创意工坊启动恢复与封面过渡
+## 0.4.7.2 适配 Salt Player 1.21.0
 
-- 修复创意工坊订阅版在 Salt Player 启动并恢复上次曲目时，可能因缓存的静态封面比例不同而无法播放动态封面的问题。
-- 首次缩回迷你播放器时，确认曲目和封面一致后复用已解码的视频帧，减少静态封面闪现。
-- 非 1:1 动态封面统一使用 Salt Player 原生倒影，透明度和渐隐随播放器的切歌过渡变化。
-- 将鼠标悬停时的折射限制在实际视频画面内，并让每张非 1:1 封面在切歌过渡中保留圆角。
+- 修复 Steam 版 Salt Player 1.21.0 中视频已开始解码、封面却仍然静止的问题。插件现在能识别播放器缓存图层对应的原始封面。
+
 
 ## 第三方致谢与许可
 

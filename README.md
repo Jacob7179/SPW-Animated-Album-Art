@@ -6,7 +6,7 @@
 
 <p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
 
-Salt Player Windows/Linux mod. Put square_animated_artwork.mp4 beside the song and import plugin-com.spw.animated.album.art-0.4.7.1.spmod.
+Salt Player Windows/Linux mod. Put square_animated_artwork.mp4 beside the song and import plugin-com.spw.animated.album.art-0.4.7.2.spmod.
 
 Video replaces the cover pixels in the native cover canvas. The brightness filter and its preference have been removed; decoded source colors are rendered directly. Existing dim_video settings are ignored.
 
@@ -14,12 +14,9 @@ Includes live cover-coordinate resolution for cover/lyrics switches. Video loops
 
 Bundled FFmpeg licensing is in licenses/. Build with build.ps1 and JDK 25; requires the host archive and cached Kotlin 2.4.20 compiler.
 
-## Version 0.4.7.1: Workshop Startup and Cover Transition Fixes
+## 0.4.7.2 Salt Player 1.21.0 compatibility
 
-- Fixed an issue where the Workshop version could leave the restored track’s animated cover frozen at startup when the cached static cover used a different aspect ratio.
-- Reduced the flash of static artwork on the first collapse to the mini player by reusing the decoded video frame when the track and artwork match.
-- Use Salt Player’s native reflection for non-square animated covers so opacity and fading follow the player’s track transition.
-- Limit the hover refraction to the visible video bounds and keep rounded corners on each non-square cover during track transitions.
+- Fixed an issue on the Steam version of Salt Player 1.21.0 where the cover stayed static even after the video started decoding. The plugin now tracks the original artwork through the player's cached graphics layer.
 
 ## Third-party attribution and licensing
 

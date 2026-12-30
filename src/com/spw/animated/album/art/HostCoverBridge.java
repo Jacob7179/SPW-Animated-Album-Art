@@ -27,7 +27,22 @@ public final class HostCoverBridge {
             return androidx.compose.ui.graphics.SkiaImageAsset_skikoKt.asSkiaBitmap(image);
         return null;
     }
+    private static final java.util.Map<Object,Object> layerSources=
+        java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    static volatile java.lang.reflect.Field layerField;
+    static void linkLayer(Object wrapper,Object inner){
+        Object shader=painterSource(inner);
+        if(wrapper!=null&&shader instanceof org.jetbrains.skia.Shader)layerSources.put(wrapper,shader);
+    }
+    static void clearLayers(){layerSources.clear();layerField=null;}
     public static Object painterSource(Object painter) {
+        Object key=painter;
+        var layer=layerField;
+        if(layer!=null&&layer.getDeclaringClass().isInstance(painter)){
+            try{key=layer.get(painter);}catch(IllegalAccessException ignored){return null;}
+        }
+        Object linked=layerSources.get(key);
+        if(linked!=null)return linked;
         if(painter==null)return null;
         // Salt Player's MipmapCoverPainter holds its immutable Shader, not the Bitmap.
         // Shader ownership is captured when Bitmap.makeShader returns.
